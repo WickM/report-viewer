@@ -1,16 +1,18 @@
 ---
 name: report-viewer
-description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards) via the local report-viewer REST API. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd, Reveal.js).
+description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Markmap mindmaps, Reveal.js presentations) via the local report-viewer REST API. Use whenever a structured visual report, dashboard, diagram, mindmap, or presentation should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd).
 keywords:
   - "Report veröffentlichen"
   - "Report-Viewer"
   - "Report kommentieren"
   - "Quiz erstellen"
   - "Excalidraw Board"
+  - "Mindmap erstellen"
+  - "Präsentation erstellen"
 user-invocable: true
 disable-model-invocation: false
 metadata:
-  version: "1.1.0"
+  version: "1.3.0"
 author: WickM
 license: Apache-2.0
 homepage: https://github.com/WickM/report-viewer
@@ -25,6 +27,10 @@ tags:
   - comment-loop
   - flask
   - openclaw-skill
+  - markmap
+  - revealjs
+  - mindmap
+  - presentation
 ---
 
 # Report-Viewer (Skill)
@@ -71,8 +77,10 @@ fi
 | `html` | Interactive dashboards (Chart.js, Plotly, ECharts), complex web layouts |
 | `html` (Quiz/Flashcard) | Interactive quizzes & flashcards — take `references/quiz-template.html`, replace placeholders, publish as `html` |
 | `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) |
+| `markmap` | Interactive mindmaps from Markdown headings — zoom, pan, collapsible nodes |
+| `revealjs` | Slide presentations from Markdown (slides separated by `---`) |
 
-**Not supported (container):** Quarto/`.qmd`, Reveal.js, `<stem>_files/`. Desktop-only.
+**Not supported (container):** Quarto/`.qmd`, `<stem>_files/`. Desktop-only.
 
 ## 2. Publish a report
 
@@ -80,7 +88,7 @@ fi
 ```bash
 curl -s -X POST http://localhost:8765/api/publish \
   -H "Content-Type: application/json" \
-  -d '{"title":"<short title>","format":"md|html|excalidraw","content":"<raw content>"}'
+  -d '{"title":"<short title>","format":"md|html|excalidraw|markmap|revealjs","content":"<raw content>"}'
 ```
 
 **From a file on disk:**
@@ -173,6 +181,26 @@ The UI is themed via CSS custom properties in the `:root` block of `static/css/s
 `:root` block, sync the file (no restart; browser hard-reload), verify legibility.
 Full variable map + light-theme worked example + caveats (frozen reports / inline
 styles / Chart.js / Excalidraw wrapper keep hardcoded colors) → `references/theming.md`.
+
+### 4.8 HTML Dashboard (own chrome, not a template)
+
+`format: "html"` is served **raw** — no wrapper is injected. The published file
+MUST be a complete standalone HTML document that carries its own chrome:
+
+**Required (in this order):**
+1. `<html lang="de" data-theme="light">`  ← enables the viewer's CSS variables
+2. `<link rel="stylesheet" href="/static/css/style.css">`
+3. `<body class="report-body">`
+4. `<header>` with `<a href="/">← Übersicht</a>` + `<h1>{title}</h1>`
+   (copy the exact markup from the Excalidraw wrapper in `app.py`)
+5. All colors via `var(--…)` — **never** hardcode hex for theme-relevant colors
+   (bg, card, border, text, accent). Chart.js palettes: read variables with
+   `getComputedStyle(document.documentElement).getPropertyValue("--…")` at runtime.
+
+**Not required:**
+- No `<style>` block for layout colors — `style.css` already defines
+  `.card`, `.badge`, header, toolbar, etc. Only add CSS for custom
+  components (KPI cards, filter buttons) that don't exist in `style.css`.
 
 # 5. Deactivation / fallback
 

@@ -71,6 +71,10 @@ def _detect_format(html: str) -> str:
         return "quiz"
     if 'class="fc-card"' in html or "fc-scene" in html:
         return "flashcard"
+    if "markmap" in html.lower() and "mindmap-container" in html:
+        return "markmap"
+    if "reveal.js" in html.lower() and "reveal-viewport" in html:
+        return "revealjs"
     # MD-Reports tragen die KaTeX/Mermaid-Libs + report-content-Wrapping.
     if "katex" in html.lower() and "report-content" in html:
         return "md"
@@ -457,7 +461,8 @@ def index():
 
 
 def _fmt_badge(fmt: str) -> str:
-    labels = {"md": "MD", "html": "HTML", "excalidraw": "EXCALIDRAW", "quiz": "QUIZ", "flashcard": "FLASHCARD"}
+    labels = {"md": "MD", "html": "HTML", "excalidraw": "EXCALIDRAW", "quiz": "QUIZ",
+              "flashcard": "FLASHCARD", "markmap": "MARKMAP", "revealjs": "REVEAL"}
     label = labels.get(fmt, fmt.upper())
     return f'<span class="card-fmt-badge fmt-{fmt}">{label}</span>'
 
@@ -501,6 +506,8 @@ def _render_index(reports):
       <option value="excalidraw">Excalidraw</option>
       <option value="quiz">Quiz</option>
       <option value="flashcard">Flashcard</option>
+      <option value="markmap">Markmap</option>
+      <option value="revealjs">Reveal.js</option>
     </select>
     <select id="tb-sort" aria-label="Sortierung">
       <option value="neueste">Neueste zuerst</option>
@@ -642,8 +649,12 @@ def api_publish():
         html = raw
     elif fmt == "excalidraw":
         html = _wrap_excalidraw(title, raw)
+    elif fmt == "markmap":
+        html = _wrap_markmap(title, raw)
+    elif fmt == "revealjs":
+        html = _wrap_revealjs(title, raw)
     else:
-        return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw"}), 400
+        return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw, markmap, revealjs"}), 400
 
     filepath.write_text(html, encoding="utf-8")
     meta = _load_meta()
@@ -860,6 +871,135 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
       .catch(function (err) {{ fail(String((err && err.message) || err)); }});
     }}, 0);
   }})();
+</script>
+</body>
+</html>"""
+
+
+# ---------------------------------------------------------------------------
+# Markmap wrapper
+# ---------------------------------------------------------------------------
+
+def _wrap_markmap(title: str, markdown: str) -> str:
+    """Wrap raw Markdown into a full Markmap mindmap page."""
+    return f"""<!DOCTYPE html>
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<style>
+  html, body {{ margin:0; padding:0; }}
+  body.report-body {{ height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); }}
+  #mindmap-container {{ flex:1; min-height:0; position:relative; }}
+  body.report-body header {{ flex:0 0 auto; display:flex; align-items:center; gap:1.5rem; padding:1rem 2rem; background:var(--bg-card); border-bottom:1px solid var(--border); }}
+  body.report-body header h1 {{ font-size:1.2rem; margin:0; }}
+  body.report-body header a {{ color:var(--text-muted); text-decoration:none; }}
+  body.report-body header a:hover {{ color:var(--accent-hover); }}
+</style>
+<script src="/static/lib/markmap/d3.min.js"></script>
+<script src="/static/lib/markmap/markmap-lib.min.js"></script>
+<script src="/static/lib/markmap/markmap-view.min.js"></script>
+</head>
+<body class="report-body">
+<header>
+  <a href="/">← Übersicht</a>
+  <h1>{title}</h1>
+</header>
+<div id="mindmap-container"></div>
+<script>
+(function () {{
+  var md = {json.dumps(markdown)};
+  var container = document.getElementById("mindmap-container");
+  var parser = MarkmapLib.createMarkdownParser();
+  parser.parse(md);
+  var colors = ["#4a9eff", "#6c5ce7", "#00b894", "#fdcb6e", "#e17055", "#00cec9"];
+  MarkmapView.create(container, {{
+    duration: 300,
+    maxWidth: 300,
+    initialExpandDepth: -1,
+    color: function (node) {{
+      var d = node.depth || 0;
+      return colors[Math.min(d, colors.length - 1)];
+    }}
+  }}, parser.root);
+}})();
+</script>
+</body>
+</html>"""
+
+
+# ---------------------------------------------------------------------------
+# Reveal.js wrapper
+# ---------------------------------------------------------------------------
+
+def _wrap_revealjs(title: str, markdown: str) -> str:
+    """Wrap Markdown (slides separated by ---) into a Reveal.js presentation."""
+    # Convert markdown to reveal.js sections
+    lines = markdown.split("\n")
+    sections = []
+    current = []
+    for line in lines:
+        if line.strip() == "---" or line.strip() == "***":
+            if current:
+                sections.append("\n".join(current))
+                current = []
+        else:
+            current.append(line)
+    if current:
+        sections.append("\n".join(current))
+
+    # Render each section as markdown
+    body_html = render_markdown(markdown)
+    # Split by <hr> which render_markdown produces from ---
+    # Actually, let's just embed the markdown and use reveal's markdown plugin approach
+    # Simpler: embed as data-markdown in script tags
+
+    slides_html = ""
+    for i, sec in enumerate(sections):
+        if i == 0:
+            slides_html += f'    <section>\n      <h1>{title}</h1>\n    </section>\n'
+        slides_html += f'    <section>\n      {render_markdown(sec)}\n    </section>\n'
+
+    return f"""<!DOCTYPE html>
+<html lang="de" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="stylesheet" href="/static/lib/revealjs/reveal.css">
+<link rel="stylesheet" href="/static/lib/revealjs/theme.css">
+<link rel="stylesheet" href="/static/lib/revealjs/highlight.css">
+<style>
+  /* Override reveal theme to match viewer theme */
+  :root {{
+    --reveal-bg: var(--bg);
+    --reveal-text: var(--text);
+    --reveal-accent: var(--accent);
+  }}
+  .reveal {{ background: var(--reveal-bg); }}
+  .reveal .slides section {{ color: var(--reveal-text); }}
+  .reveal h1, .reveal h2, .reveal h3 {{ color: var(--reveal-accent); }}
+  .reveal .slides section table {{ border-color: var(--border); }}
+  .reveal .highlight {{ color: var(--reveal-accent); }}
+</style>
+</head>
+<body>
+<div class="reveal">
+  <div class="slides">
+{slides_html}
+  </div>
+</div>
+<script src="/static/lib/revealjs/reveal.min.js"></script>
+<script src="/static/lib/revealjs/highlight.js"></script>
+<script>
+  Reveal.initialize({{
+    hash: true,
+    slideNumber: true,
+    transition: 'slide',
+    plugins: [RevealHighlight]
+  }});
 </script>
 </body>
 </html>"""
