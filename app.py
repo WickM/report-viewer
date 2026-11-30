@@ -962,13 +962,19 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 </div>
 <script src="/static/lib/revealjs/reveal.min.js"></script>
 <script src="/static/lib/revealjs/highlight.js"></script>
+<script src="/static/lib/revealjs/plugin/zoom.js"></script>
+<script src="/static/lib/revealjs/plugin/search.js"></script>
+<script src="/static/lib/revealjs/plugin/notes.js"></script>
 <script>
-  Reveal.initialize({{
+  Reveal.initialize({
     hash: true,
     slideNumber: true,
     transition: 'slide',
-    plugins: [RevealHighlight]
-  }});
+    controls: true,
+    progress: true,
+    help: true,
+    plugins: [RevealHighlight, RevealZoom, RevealSearch, RevealNotes]
+  });
 </script>
 </body>
 </html>"""

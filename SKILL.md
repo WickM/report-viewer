@@ -74,7 +74,7 @@ fi
 | `html` | Interactive dashboards (Chart.js, Plotly, ECharts), complex web layouts |
 | `html` (Quiz/Flashcard) | Interactive quizzes & flashcards — take `references/quiz-template.html`, replace placeholders, publish as `html` |
 | `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) — includes mindmaps |
-| `revealjs` | Slide presentations from Markdown (slides separated by `---`) |
+| `revealjs` | Slide presentations from Markdown (slides separated by `---`). Plugins: highlight, zoom (Ctrl+Scroll), search (Ctrl+F), notes (speaker notes) |
 
 **Not supported (container):** Quarto/`.qmd`, `<stem>_files/`. Desktop-only.
 
