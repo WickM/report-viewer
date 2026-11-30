@@ -925,9 +925,13 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 
     slides_html = ""
     for i, sec in enumerate(sections):
+        if not sec.strip():
+            continue
+        rendered = render_markdown(sec)
         if i == 0:
-            slides_html += f'    <section>\n      <h1>{title}</h1>\n    </section>\n'
-        slides_html += f'    <section>\n      {render_markdown(sec)}\n    </section>\n'
+            slides_html += f'    <section>\n      <h1>{title}</h1>\n      {rendered}\n    </section>\n'
+        else:
+            slides_html += f'    <section>\n      {rendered}\n    </section>\n'
 
     return f"""<!DOCTYPE html>
 <html lang="de" data-theme="light">
@@ -960,21 +964,23 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 {slides_html}
   </div>
 </div>
-<script src="/static/lib/revealjs/reveal.min.js"></script>
-<script src="/static/lib/revealjs/highlight.js"></script>
-<script src="/static/lib/revealjs/plugin/zoom.js"></script>
-<script src="/static/lib/revealjs/plugin/search.js"></script>
-<script src="/static/lib/revealjs/plugin/notes.js"></script>
+<script src="/static/lib/revealjs/reveal.min.js?v=2"></script>
+<script src="/static/lib/revealjs/highlight.js?v=2"></script>
+<script src="/static/lib/revealjs/plugin/zoom.js?v=2"></script>
+<script src="/static/lib/revealjs/plugin/search.js?v=2"></script>
+<script src="/static/lib/revealjs/plugin/notes.js?v=2"></script>
 <script>
-  Reveal.initialize({
-    hash: true,
-    slideNumber: true,
-    transition: 'slide',
-    controls: true,
-    progress: true,
-    help: true,
-    plugins: [RevealHighlight, RevealZoom, RevealSearch, RevealNotes]
-  });
+  document.addEventListener('DOMContentLoaded', function() {{
+    Reveal.initialize({{
+      hash: true,
+      slideNumber: true,
+      transition: 'slide',
+      controls: true,
+      progress: true,
+      help: true,
+      plugins: [RevealHighlight, RevealZoom, RevealSearch, RevealNotes]
+    }});
+  }});
 </script>
 </body>
 </html>"""
