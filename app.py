@@ -928,6 +928,8 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
         if not sec.strip():
             continue
         rendered = render_markdown(sec)
+        # Convert "- . " fragment syntax to <li class="fragment">
+        rendered = re.sub(r'<li>\. ', '<li class="fragment">. ', rendered)
         if i == 0:
             slides_html += f'    <section>\n      <h1>{title}</h1>\n      {rendered}\n    </section>\n'
         else:
@@ -968,7 +970,6 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 <script src="/static/lib/revealjs/highlight.js?v=2"></script>
 <script src="/static/lib/revealjs/plugin/zoom.js?v=2"></script>
 <script src="/static/lib/revealjs/plugin/search.js?v=2"></script>
-<script src="/static/lib/revealjs/plugin/notes.js?v=2"></script>
 <script>
   document.addEventListener('DOMContentLoaded', function() {{
     Reveal.initialize({{
@@ -978,7 +979,7 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
       controls: true,
       progress: true,
       help: true,
-      plugins: [RevealHighlight, RevealZoom, RevealSearch, RevealNotes]
+      plugins: [RevealHighlight, RevealZoom, RevealSearch]
     }});
   }});
 </script>

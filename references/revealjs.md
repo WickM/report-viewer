@@ -29,7 +29,6 @@ Letzte Folie
 | **highlight** | — | Code-Highlighting (Monokai) |
 | **zoom** | `Ctrl+Scroll` | In Slide zoomen |
 | **search** | `Ctrl+F` | Durch alle Slides suchen |
-| **notes** | `S` | Speaker Notes öffnen (neues Fenster) |
 
 ## Reveal.js-Shortcuts
 
@@ -42,7 +41,7 @@ Letzte Folie
 | `Esc` / `O` | Overview (alle Slides) |
 | `B` | Blackout |
 | `?` | Hilfe (alle Shortcuts) |
-| `S` | Speaker Notes |
+| `S` | Speaker Notes (nicht verfügbar) |
 | `Ctrl+F` | Suche |
 | `Ctrl+Scroll` | Zoom |
 
@@ -95,4 +94,3 @@ curl -s -X POST http://localhost:8765/api/publish \
 - `static/lib/revealjs/highlight.css` — Monokai Theme
 - `static/lib/revealjs/plugin/zoom.js` — Zoom-Plugin
 - `static/lib/revealjs/plugin/search.js` — Search-Plugin
-- `static/lib/revealjs/plugin/notes.js` — Notes-Plugin
