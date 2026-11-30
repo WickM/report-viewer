@@ -3,10 +3,12 @@
 ## [1.3.0] — 2026-11-30
 
 ### Added
-- `markmap` format: interactive mindmaps from Markdown headings (zoom, pan, collapsible nodes)
 - `revealjs` format: slide presentations from Markdown (slides separated by `---`)
-- Local libs: `static/lib/markmap/` (d3, markmap-lib, markmap-view), `static/lib/revealjs/` (reveal.js, highlight.js, notes.js)
-- Format badges + filter options in dashboard for both new formats
+- Local libs: `static/lib/revealjs/` (reveal.js, highlight.js, notes.js)
+- Format badges + filter options in dashboard
+
+### Removed
+- `markmap` format (replaced by Excalidraw for mindmaps)
 
 ## [1.0.0] — 2026-11-22
 

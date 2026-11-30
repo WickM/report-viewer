@@ -71,8 +71,6 @@ def _detect_format(html: str) -> str:
         return "quiz"
     if 'class="fc-card"' in html or "fc-scene" in html:
         return "flashcard"
-    if "markmap" in html.lower() and "mindmap-container" in html:
-        return "markmap"
     if "reveal.js" in html.lower() and "reveal-viewport" in html:
         return "revealjs"
     # MD-Reports tragen die KaTeX/Mermaid-Libs + report-content-Wrapping.
@@ -462,7 +460,7 @@ def index():
 
 def _fmt_badge(fmt: str) -> str:
     labels = {"md": "MD", "html": "HTML", "excalidraw": "EXCALIDRAW", "quiz": "QUIZ",
-              "flashcard": "FLASHCARD", "markmap": "MARKMAP", "revealjs": "REVEAL"}
+              "flashcard": "FLASHCARD", "revealjs": "REVEAL"}
     label = labels.get(fmt, fmt.upper())
     return f'<span class="card-fmt-badge fmt-{fmt}">{label}</span>'
 
@@ -506,7 +504,6 @@ def _render_index(reports):
       <option value="excalidraw">Excalidraw</option>
       <option value="quiz">Quiz</option>
       <option value="flashcard">Flashcard</option>
-      <option value="markmap">Markmap</option>
       <option value="revealjs">Reveal.js</option>
     </select>
     <select id="tb-sort" aria-label="Sortierung">
@@ -649,12 +646,10 @@ def api_publish():
         html = raw
     elif fmt == "excalidraw":
         html = _wrap_excalidraw(title, raw)
-    elif fmt == "markmap":
-        html = _wrap_markmap(title, raw)
     elif fmt == "revealjs":
         html = _wrap_revealjs(title, raw)
     else:
-        return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw, markmap, revealjs"}), 400
+        return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw, revealjs"}), 400
 
     filepath.write_text(html, encoding="utf-8")
     meta = _load_meta()
@@ -880,48 +875,6 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
 # Markmap wrapper
 # ---------------------------------------------------------------------------
 
-def _wrap_markmap(title: str, markdown: str) -> str:
-    """Wrap raw Markdown into a full Markmap mindmap page (ES module via CDN)."""
-    return f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
-<link rel="stylesheet" href="/static/css/style.css">
-<style>
-  html, body {{ margin:0; padding:0; }}
-  body.report-body {{ height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); }}
-  #mindmap-container {{ flex:1; min-height:0; position:relative; }}
-  body.report-body header {{ flex:0 0 auto; display:flex; align-items:center; gap:1.5rem; padding:1rem 2rem; background:var(--bg-card); border-bottom:1px solid var(--border); }}
-  body.report-body header h1 {{ font-size:1.2rem; margin:0; }}
-  body.report-body header a {{ color:var(--text-muted); text-decoration:none; }}
-  body.report-body header a:hover {{ color:var(--accent-hover); }}
-  #mindmap-container svg {{ width:100%; height:100%; }}
-</style>
-</head>
-<body class="report-body">
-<header>
-  <a href="/">← Übersicht</a>
-  <h1>{title}</h1>
-</header>
-<div id="mindmap-container"></div>
-<script type="module">
-  import {{ parse }} from 'https://cdn.jsdelivr.net/npm/markmap-lib@0.18.13/+esm';
-  import {{ MarkmapView }} from 'https://cdn.jsdelivr.net/npm/markmap-view@0.18.13/+esm';
-  var md = {json.dumps(markdown)};
-  var container = document.getElementById("mindmap-container");
-  var root = parse(md);
-  MarkmapView.create(container, {{
-    duration: 300,
-    maxWidth: 300,
-    initialExpandDepth: -1
-  }}, root);
-</script>
-</body>
-</html>"""
-
-
 # ---------------------------------------------------------------------------
 # Reveal.js wrapper
 # ---------------------------------------------------------------------------
@@ -962,7 +915,6 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 <title>{title}</title>
 <link rel="stylesheet" href="/static/css/style.css">
 <link rel="stylesheet" href="/static/lib/revealjs/reveal.css">
-<link rel="stylesheet" href="/static/lib/revealjs/theme.css">
 <link rel="stylesheet" href="/static/lib/revealjs/highlight.css">
 <style>
   html, body {{ margin:0; padding:0; }}

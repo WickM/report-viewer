@@ -1,13 +1,12 @@
 ---
 name: report-viewer
-description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Markmap mindmaps, Reveal.js presentations) via the local report-viewer REST API. Use whenever a structured visual report, dashboard, diagram, mindmap, or presentation should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd).
+description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Reveal.js presentations) via the local report-viewer REST API. Use whenever a structured visual report, dashboard, diagram, or presentation should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd).
 keywords:
   - "Report veröffentlichen"
   - "Report-Viewer"
   - "Report kommentieren"
   - "Quiz erstellen"
   - "Excalidraw Board"
-  - "Mindmap erstellen"
   - "Präsentation erstellen"
 user-invocable: true
 disable-model-invocation: false
@@ -27,9 +26,7 @@ tags:
   - comment-loop
   - flask
   - openclaw-skill
-  - markmap
   - revealjs
-  - mindmap
   - presentation
 ---
 
@@ -76,8 +73,7 @@ fi
 | `md` | Reports, analyses, architecture docs, tables, Mermaid blocks, KaTeX (`$...$` / `$$...$$`) |
 | `html` | Interactive dashboards (Chart.js, Plotly, ECharts), complex web layouts |
 | `html` (Quiz/Flashcard) | Interactive quizzes & flashcards — take `references/quiz-template.html`, replace placeholders, publish as `html` |
-| `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) |
-| `markmap` | Interactive mindmaps from Markdown headings — zoom, pan, collapsible nodes |
+| `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) — includes mindmaps |
 | `revealjs` | Slide presentations from Markdown (slides separated by `---`) |
 
 **Not supported (container):** Quarto/`.qmd`, `<stem>_files/`. Desktop-only.
@@ -88,7 +84,7 @@ fi
 ```bash
 curl -s -X POST http://localhost:8765/api/publish \
   -H "Content-Type: application/json" \
-  -d '{"title":"<short title>","format":"md|html|excalidraw|markmap|revealjs","content":"<raw content>"}'
+  -d '{"title":"<short title>","format":"md|html|excalidraw|revealjs","content":"<raw content>"}'
 ```
 
 **From a file on disk:**
