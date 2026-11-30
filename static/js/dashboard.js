@@ -55,10 +55,6 @@
         }).catch(function (err) {
           alert("Fehler: " + err);
         });
-          });
-        }).catch(function (err) {
-          alert("Fehler: " + err);
-        });
     } else if (act === "download") {
       var a = document.createElement("a");
       a.href = "/view/" + encodeURIComponent(filename);
