@@ -881,7 +881,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _wrap_markmap(title: str, markdown: str) -> str:
-    """Wrap raw Markdown into a full Markmap mindmap page."""
+    """Wrap raw Markdown into a full Markmap mindmap page (ES module via CDN)."""
     return f"""<!DOCTYPE html>
 <html lang="de" data-theme="light">
 <head>
@@ -897,10 +897,8 @@ def _wrap_markmap(title: str, markdown: str) -> str:
   body.report-body header h1 {{ font-size:1.2rem; margin:0; }}
   body.report-body header a {{ color:var(--text-muted); text-decoration:none; }}
   body.report-body header a:hover {{ color:var(--accent-hover); }}
+  #mindmap-container svg {{ width:100%; height:100%; }}
 </style>
-<script src="/static/lib/markmap/d3.min.js"></script>
-<script src="/static/lib/markmap/markmap-lib.min.js"></script>
-<script src="/static/lib/markmap/markmap-view.min.js"></script>
 </head>
 <body class="report-body">
 <header>
@@ -908,23 +906,17 @@ def _wrap_markmap(title: str, markdown: str) -> str:
   <h1>{title}</h1>
 </header>
 <div id="mindmap-container"></div>
-<script>
-(function () {{
+<script type="module">
+  import {{ parse }} from 'https://cdn.jsdelivr.net/npm/markmap-lib@0.18.13/+esm';
+  import {{ MarkmapView }} from 'https://cdn.jsdelivr.net/npm/markmap-view@0.18.13/+esm';
   var md = {json.dumps(markdown)};
   var container = document.getElementById("mindmap-container");
-  var parser = MarkmapLib.createMarkdownParser();
-  parser.parse(md);
-  var colors = ["#4a9eff", "#6c5ce7", "#00b894", "#fdcb6e", "#e17055", "#00cec9"];
+  var root = parse(md);
   MarkmapView.create(container, {{
     duration: 300,
     maxWidth: 300,
-    initialExpandDepth: -1,
-    color: function (node) {{
-      var d = node.depth || 0;
-      return colors[Math.min(d, colors.length - 1)];
-    }}
-  }}, parser.root);
-}})();
+    initialExpandDepth: -1
+  }}, root);
 </script>
 </body>
 </html>"""
@@ -968,24 +960,27 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
+<link rel="stylesheet" href="/static/css/style.css">
 <link rel="stylesheet" href="/static/lib/revealjs/reveal.css">
 <link rel="stylesheet" href="/static/lib/revealjs/theme.css">
 <link rel="stylesheet" href="/static/lib/revealjs/highlight.css">
 <style>
-  /* Override reveal theme to match viewer theme */
-  :root {{
-    --reveal-bg: var(--bg);
-    --reveal-text: var(--text);
-    --reveal-accent: var(--accent);
-  }}
-  .reveal {{ background: var(--reveal-bg); }}
-  .reveal .slides section {{ color: var(--reveal-text); }}
-  .reveal h1, .reveal h2, .reveal h3 {{ color: var(--reveal-accent); }}
-  .reveal .slides section table {{ border-color: var(--border); }}
-  .reveal .highlight {{ color: var(--reveal-accent); }}
+  html, body {{ margin:0; padding:0; }}
+  body.report-body {{ height:100vh; display:flex; flex-direction:column; background:var(--bg); color:var(--text); }}
+  body.report-body header {{ flex:0 0 auto; display:flex; align-items:center; gap:1.5rem; padding:1rem 2rem; background:var(--bg-card); border-bottom:1px solid var(--border); }}
+  body.report-body header h1 {{ font-size:1.2rem; margin:0; }}
+  body.report-body header a {{ color:var(--text-muted); text-decoration:none; }}
+  body.report-body header a:hover {{ color:var(--accent-hover); }}
+  .reveal {{ flex:1; min-height:0; }}
+  .reveal .slides section {{ color: var(--text); }}
+  .reveal h1, .reveal h2, .reveal h3 {{ color: var(--accent); }}
 </style>
 </head>
-<body>
+<body class="report-body">
+<header>
+  <a href="/">← Übersicht</a>
+  <h1>{title}</h1>
+</header>
 <div class="reveal">
   <div class="slides">
 {slides_html}
