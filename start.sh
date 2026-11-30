@@ -32,7 +32,7 @@ else
       uv pip install --python "$VENV_DIR/bin/python" flask flask-cors markdown-it-py
     fi
   else
-    python -m venv "$VENV_DIR"
+    python3 -m venv "$VENV_DIR"
     if [ -f "$VENV_DIR/Scripts/python.exe" ]; then
       "$VENV_DIR/Scripts/python.exe" -m pip install --quiet flask flask-cors markdown-it-py
     else

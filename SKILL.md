@@ -52,7 +52,7 @@ if echo "$HEALTH" | grep -q '"status": "ok"'; then
   echo "Backend already running"
 else
   echo "Backend not running — starting it..."
-  cd "<skill dir>"   # das Verzeichnis, in dem dieses SKILL.md + app.py liegen
+  cd /config/clawd/skills/report-viewer
   nohup ./start.sh >/tmp/rv.log 2>&1 &
   sleep 2
   # Verify
@@ -91,7 +91,7 @@ curl -s -X POST http://localhost:8765/api/publish \
 ```bash
 curl -s -X POST http://localhost:8765/api/publish \
   -H "Content-Type: application/json" \
-  -d '{"title":"<short title>","format":"md|html|excalidraw","source_path":"/path/to/file"}'
+  -d '{"title":"<short title>","format":"md|html|excalidraw|revealjs","source_path":"/path/to/file"}'
 ```
 
 **Response** contains `filename`, `url`, `created` (true on first publish, false on overwrite).
@@ -113,7 +113,7 @@ Give the URL to the user exactly as returned. **Never** construct URLs yourself.
    ```bash
    curl -s -X POST http://localhost:8765/api/publish \
      -H "Content-Type: application/json" \
-     -d '{"title":"<title>","format":"md|html|excalidraw","source_path":"<same path>","filename":"<existing filename>"}'
+     -d '{"title":"<title>","format":"md|html|excalidraw|revealjs","source_path":"<same path>","filename":"<existing filename>"}'
    ```
    or with `content` instead of `source_path`.
 
@@ -131,7 +131,7 @@ Give the URL to the user exactly as returned. **Never** construct URLs yourself.
 - Never invent URLs — only the link returned by the publish call.
 - When `source_path` was used, keep that file patched (working copy ↔ viewer sync).
 - If the backend cannot be started → refuse to run, tell the user to check `/tmp/rv.log`.
-- No Quarto, no `.qmd`, no Reveal.js — those are desktop-only.
+- No Quarto, no `.qmd` — those are desktop-only.
 
 ### 4.5 Quiz and flashcards (interactive HTML, working)
 
@@ -198,11 +198,11 @@ MUST be a complete standalone HTML document that carries its own chrome:
   `.card`, `.badge`, header, toolbar, etc. Only add CSS for custom
   components (KPI cards, filter buttons) that don't exist in `style.css`.
 
-# 5. Deactivation / fallback
+## 5. Deactivation / fallback
 
 If the backend is unreachable and cannot be started:
 - Do **not** execute the skill.
-- Tell the user: "Report-Viewer backend not reachable at localhost:8765 — skill deactivation. Check `/tmp/rv.log` or run `./start.sh` manually from this skill's directory."
+- Tell the user: "Report-Viewer backend not reachable at localhost:8765 — skill deactivation. Check `/tmp/rv.log` or run `cd /config/clawd/skills/report-viewer && ./start.sh` manually."
 - Never produce fake URLs.
 
 ## 6. Smoke tests (definition of done)
@@ -215,7 +215,7 @@ If the backend is unreachable and cannot be started:
 
 ## 7. References
 
-- Viewer project (skill dir): das Verzeichnis dieses SKILL.md (deployed als `skills/report-viewer/`)
+- Viewer project (skill dir): `/config/clawd/skills/report-viewer/`
 - Similar skill: `skills/session-closeout/SKILL.md`
 - Quiz template: `references/quiz-template.html`
 - Quiz results dashboard: `/quiz-results` (live, auto-aggregiert)
