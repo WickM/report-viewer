@@ -42,16 +42,22 @@
     } else if (act === "toggle-comments") {
       fetch("/api/reports/" + encodeURIComponent(filename))
         .then(function (r) { return r.json(); })
-        .then(function () {
-          /* Status aus der Karte ableiten (data-comments) */
-          var card = document.querySelector('.card[data-filename="' + CSS.escape(filename) + '"]');
-          var disabled = card && card.dataset.comments === "off";
-          var enabled = !disabled;
-          fetch("/api/reports/" + encodeURIComponent(filename) + "/comments", {
+        .then(function (meta) {
+          var current = meta.comments_enabled !== false;
+          var enabled = !current;
+          return fetch("/api/reports/" + encodeURIComponent(filename) + "/comments", {
             method: "PUT",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({ enabled: enabled })
-          }).then(function () { location.reload(); });
+          });
+        }).then(function () {
+          location.replace("/");
+        }).catch(function (err) {
+          alert("Fehler: " + err);
+        });
+          });
+        }).catch(function (err) {
+          alert("Fehler: " + err);
         });
     } else if (act === "download") {
       var a = document.createElement("a");

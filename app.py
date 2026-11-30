@@ -349,11 +349,14 @@ def api_report_meta(filename):
         return jsonify({"error": "not found"}), 404
     st = fp.stat()
     comments = _load_comments(safe)
+    meta = _load_meta()
+    m = meta.get(safe, {})
     return jsonify({
         "filename": safe,
         "size": st.st_size,
         "modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(st.st_mtime)),
         "comments": len(comments),
+        "comments_enabled": m.get("comments_enabled", True),
     })
 
 
@@ -501,7 +504,7 @@ def _render_index(reports):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report-Viewer</title>
 <link rel="stylesheet" href="/static/css/style.css">
-<script src="/static/js/dashboard.js" defer></script>
+<script src="/static/js/dashboard.js?v=2" defer></script>
 </head>
 <body>
 <header>
