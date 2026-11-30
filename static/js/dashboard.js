@@ -15,6 +15,7 @@
     menu.hidden = true;
     menu.innerHTML =
       '<button data-act="view">📄 Ansehen</button>' +
+      '<button data-act="toggle-comments">💬 Kommentare</button>' +
       '<button data-act="download">⬇️ Herunterladen</button>' +
       '<button data-act="delete" class="danger">🗑️ Löschen</button>';
     document.body.appendChild(menu);
@@ -38,6 +39,20 @@
     hideContext();
     if (act === "view") {
       window.location.href = "/view/" + encodeURIComponent(filename);
+    } else if (act === "toggle-comments") {
+      fetch("/api/reports/" + encodeURIComponent(filename))
+        .then(function (r) { return r.json(); })
+        .then(function () {
+          /* Status aus der Karte ableiten (data-comments) */
+          var card = document.querySelector('.card[data-filename="' + CSS.escape(filename) + '"]');
+          var disabled = card && card.dataset.comments === "off";
+          var enabled = !disabled;
+          fetch("/api/reports/" + encodeURIComponent(filename) + "/comments", {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({ enabled: enabled })
+          }).then(function () { location.reload(); });
+        });
     } else if (act === "download") {
       var a = document.createElement("a");
       a.href = "/view/" + encodeURIComponent(filename);

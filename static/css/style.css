@@ -110,6 +110,12 @@ main {
 .fmt-excalidraw { background: #b5651d; }
 .fmt-quiz { background: #3d7a4a; }
 .fmt-flashcard { background: #8f3d7a; }
+.fmt-revealjs { background: #5b7a9d; }
+
+/* Kommentare-deaktiviert Badge */
+.card-comments-badge {
+    font-size: 0.75rem; margin-left: 6px; cursor: default;
+}
 
 /* ⋮-Button (auf Hover/Fokus sichtbar) */
 .card-actions {

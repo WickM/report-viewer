@@ -383,6 +383,22 @@ def view_quiz(filename):
     return Response(html, mimetype="text/html")
 
 
+@app.route("/api/reports/<filename>/comments", methods=["PUT"])
+def api_report_comments_toggle(filename):
+    """Toggle comment widget for a report (on/off)."""
+    safe = os.path.basename(filename)
+    fp = REPORTS_DIR / safe
+    if not fp.exists():
+        return jsonify({"error": "not found"}), 404
+    data = request.get_json(force=True) or {}
+    enabled = bool(data.get("enabled", True))
+    meta = _load_meta()
+    if safe in meta:
+        meta[safe]["comments_enabled"] = enabled
+        _save_meta(meta)
+    return jsonify({"filename": safe, "comments_enabled": enabled})
+
+
 @app.route("/api/reports/<filename>", methods=["DELETE"])
 def api_report_delete(filename):
     """Delete a report (html file + its comments)."""
@@ -452,6 +468,7 @@ def index():
             "filename": f.name,
             "title": m.get("title", f.stem),
             "format": m.get("format", _detect_format(f.read_text(encoding="utf-8"))),
+            "comments_enabled": m.get("comments_enabled", True),
             "size": stat.st_size,
             "modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
         })
@@ -467,9 +484,9 @@ def _fmt_badge(fmt: str) -> str:
 def _render_index(reports):
     """Render index page inline."""
     cards = "".join(
-        f'<div class="card" data-filename="{r["filename"]}" data-format="{r["format"]}" data-mtime="{r["modified"]}" data-title="{r["title"]}" tabindex="0">'
+        f'<div class="card" data-filename="{r["filename"]}" data-format="{r["format"]}" data-mtime="{r["modified"]}" data-title="{r["title"]}" data-comments="{"off" if not r.get("comments_enabled", True) else "on"}" tabindex="0">'
         f'<button class="card-actions" data-filename="{r["filename"]}" aria-label="Aktionen">⋮</button>'
-        f'<div class="card-head">{_fmt_badge(r["format"])}</div>'
+        f'<div class="card-head">{_fmt_badge(r["format"])}{"<span class=&quot;card-comments-badge&quot; title=&quot;Kommentare deaktiviert&quot;>🔇</span>" if not r.get("comments_enabled", True) else ""}</div>'
         f'<span class="card-title-read" title="{r["filename"]}">{r["title"]}</span>'
         f'<span class="card-title-slug">{r["filename"]}</span>'
         f'<span class="card-meta"><span class="card-when" data-mtime="{r["modified"]}">{r["modified"][:16].replace("T", " ")}</span> · {r["size"] // 1024} KB</span>'
@@ -545,8 +562,10 @@ def view_report(filename):
         abort(404)
     html = filepath.read_text(encoding="utf-8")
     # Inject comment widget + filename JS before </body>
+    meta = _load_meta()
+    comments_enabled = meta.get(safe_name, {}).get("comments_enabled", True)
     inject = (
-        COMMENT_WIDGET_HTML
+        (COMMENT_WIDGET_HTML if comments_enabled else "")
         + '<script>window.__REPORT_FILENAME__=' + json.dumps(safe_name) + ';</script>\n'
     )
     qmode = request.args.get("quiz_mode")
