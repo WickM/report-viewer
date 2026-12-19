@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0] — 2026-12-19
+
+### Changed
+- SKILL.md description now fully covers all capabilities: quizzes, flashcards, Excalidraw viewer bundle (vendored, offline), local-only REST API on localhost:8765
+- Added `allowed-tools` frontmatter declaring the runtime tool scope (Bash, Read, Write, Edit, Grep, Glob)
+- Documented that the vendored Excalidraw bundle contains an optional user-triggered library-publish dialog that is **not** wired into the skill workflow and never invoked automatically
+- Clarified `REPORT_VIEWER_HOST` default (`0.0.0.0`) is for container-internal HA Supervisor network reachability; set to `127.0.0.1` for loopback-only
+
 ## [1.3.0] — 2026-11-30
 
 ### Added
