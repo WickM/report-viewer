@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.0] — 2026-12-19
+
+### Fixed (Security)
+- `serve_lib`: `send_from_directory` statt `send_file` — Path-Traversal-Schutz für statische Libs
+- `source_path`: auf `REPORT_VIEWER_ROOT` beschränkt (Default: Skill-Verzeichnis) — verhindert willkürliche Datei-Lesezugriffe via `/api/publish`
+- CORS auf `http://127.0.0.1:8765` / `http://localhost:8765` beschränkt (vorher: alle Origins)
+- `REPORT_VIEWER_HOST` Default auf `127.0.0.1` geändert (vorher: `0.0.0.0`)
+- `title` im Publish-Workflow HTML-escaped (`_html.escape`) — XSS-Schutz in veröffentlichten Reports
+- `get_json(force=True)` → `get_json()` — keine erzwungenen JSON-Parses mehr
+
 ## [1.4.0] — 2026-12-19
 
 ### Changed

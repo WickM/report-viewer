@@ -11,9 +11,10 @@ import time
 import uuid
 import logging
 from pathlib import Path
-from flask import Flask, request, jsonify, send_file, abort, redirect, url_for, Response
+from flask import Flask, request, jsonify, send_from_directory, abort, redirect, url_for, Response
 from flask_cors import CORS
 from markdown_it import MarkdownIt
+import html as _html
 
 # ---------------------------------------------------------------------------
 # Config
@@ -29,9 +30,13 @@ TEMPLATES_DIR = BASE_DIR / "templates"
 
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
-HOST = os.environ.get("REPORT_VIEWER_HOST", "0.0.0.0")
+HOST = os.environ.get("REPORT_VIEWER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("REPORT_VIEWER_PORT", "8765"))
 BASE_URL = os.environ.get("REPORT_VIEWER_BASE_URL", f"http://localhost:{PORT}")
+
+# source_path erlaubtes Root-Verzeichnis: nur Dateien innerhalb des Skill-Ordners
+# oder explizit konfigurierter REPORT_VIEWER_ROOT dürfen gelesen werden.
+SOURCE_ROOT = Path(os.environ.get("REPORT_VIEWER_ROOT", str(BASE_DIR))).resolve()
 
 # ---------------------------------------------------------------------------
 # Comment storage (JSON files — CIFS doesn't support SQLite locking)
@@ -191,7 +196,7 @@ def render_markdown(text: str) -> str:
 
 
 app = Flask(__name__, static_folder=str(STATIC_DIR), template_folder=str(TEMPLATES_DIR))
-CORS(app)
+CORS(app, origins=["http://127.0.0.1:8765", "http://localhost:8765"])
 
 # ---------------------------------------------------------------------------
 # Comment widget HTML (injected into /view/ pages)
@@ -593,8 +598,8 @@ def view_report(filename):
 @app.route("/api/publish", methods=["POST"])
 def api_publish():
     """Publish a report."""
-    data = request.get_json(force=True)
-    title = data.get("title", "Unbenannt")
+    data = request.get_json() or {}
+    title = _html.escape(data.get("title", "Unbenannt"))
     fmt = data.get("format", "md")
     content = data.get("content")
     source_path = data.get("source_path")
@@ -611,8 +616,12 @@ def api_publish():
     filepath = REPORTS_DIR / filename
 
     if source_path:
+        # source_path auf SOURCE_ROOT beschränken (Path-Traversal-Schutz)
         try:
-            with open(source_path, "r", encoding="utf-8") as f:
+            resolved = Path(source_path).resolve()
+            if not str(resolved).startswith(str(SOURCE_ROOT) + "/") and resolved != SOURCE_ROOT:
+                return jsonify({"error": f"source_path outside allowed root: {SOURCE_ROOT}"}), 400
+            with open(resolved, "r", encoding="utf-8") as f:
                 raw = f.read()
         except Exception as e:
             return jsonify({"error": f"Cannot read source_path: {e}"}), 400
@@ -718,7 +727,7 @@ def api_health():
 @app.route("/static/lib/<path:filename>")
 def serve_lib(filename):
     """Serve static library files (katex, mermaid)."""
-    return send_file(STATIC_DIR / "lib" / filename)
+    return send_from_directory(STATIC_DIR / "lib", filename)
 
 
 # ---------------------------------------------------------------------------
