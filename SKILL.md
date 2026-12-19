@@ -1,15 +1,8 @@
 ---
 name: report-viewer
-description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards) via the local report-viewer REST API. Runs on localhost:8765 inside the OpenClaw container (no external exposure). Includes interactive quizzes, flashcards, and a browser comment loop. Not for plain chat answers, not for desktop-only features (Quarto/qmd, Reveal.js).
+description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards) via the local report-viewer REST API. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd, Reveal.js).
 user-invocable: true
 disable-model-invocation: false
-allowed-tools: [Bash, Read, Write, Edit, Grep, Glob]
-metadata:
-  openclaw:
-    requires:
-      anyBins: ["python3"]
-    primaryEnv: "REPORT_VIEWER_HOST"
-    notes: "Binds to 127.0.0.1 by default (loopback only). Set REPORT_VIEWER_HOST=0.0.0.0 explicitly for container-internal HA Supervisor network reachability. CORS restricted to localhost. source_path limited to REPORT_VIEWER_ROOT (default: skill directory). All data lives in ~/.report_viewer/ — no external endpoints are called by the skill itself. The vendored Excalidraw viewer bundle contains an optional user-triggered library-publish dialog (Excalidraw cloud service); that dialog is not wired into the skill workflow and is never invoked automatically."
 ---
 
 # Report-Viewer (Skill)

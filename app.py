@@ -16,6 +16,11 @@ from flask_cors import CORS
 from markdown_it import MarkdownIt
 import html as _html
 
+
+def _script_safe(value):
+    """Wert sicher in <script>-Tag einbetten: erst JS-escapen, dann HTML-escapen."""
+    return _html.escape(json.dumps(value, ensure_ascii=False))
+
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
@@ -376,14 +381,14 @@ def view_quiz(filename):
         abort(404)
     html = tmpl.read_text(encoding="utf-8")
     inject = (
-        '<script>window.__REPORT_FILENAME__=' + json.dumps(safe) + ';</script>\n'
+        '<script>window.__REPORT_FILENAME__=' + _script_safe(safe) + ';</script>\n'
     )
     qmode = request.args.get("quiz_mode")
     qid = request.args.get("quiz_id")
     if qmode:
-        inject += '<script>window.__QUIZ_MODE__=' + json.dumps(qmode) + ';</script>\n'
+        inject += '<script>window.__QUIZ_MODE__=' + _script_safe(qmode) + ';</script>\n'
     if qid:
-        inject += '<script>window.__QUIZ_ID__=' + json.dumps(qid) + ';</script>\n'
+        inject += '<script>window.__QUIZ_ID__=' + _script_safe(qid) + ';</script>\n'
     if "</body>" in html:
         html = html.replace("</body>", inject + "</body>", 1)
     else:
@@ -574,14 +579,14 @@ def view_report(filename):
     comments_enabled = meta.get(safe_name, {}).get("comments_enabled", True)
     inject = (
         (COMMENT_WIDGET_HTML if comments_enabled else "")
-        + '<script>window.__REPORT_FILENAME__=' + json.dumps(safe_name) + ';</script>\n'
+        + '<script>window.__REPORT_FILENAME__=' + _script_safe(safe_name) + ';</script>\n'
     )
     qmode = request.args.get("quiz_mode")
     qid = request.args.get("quiz_id")
     if qmode:
-        inject += '<script>window.__QUIZ_MODE__=' + json.dumps(qmode) + ';</script>\n'
+        inject += '<script>window.__QUIZ_MODE__=' + _script_safe(qmode) + ';</script>\n'
     if qid:
-        inject += '<script>window.__QUIZ_ID__=' + json.dumps(qid) + ';</script>\n'
+        inject += '<script>window.__QUIZ_ID__=' + _script_safe(qid) + ';</script>\n'
     if "</body>" in html:
         html = html.replace("</body>", inject + "</body>", 1)
     else:
@@ -1140,7 +1145,7 @@ def quiz_results_page():
     for base, entries in sorted(flash_groups.items(), key=lambda kv: kv[1][0]["ts"] if kv[1] else "", reverse=True):
         latest = entries[0]
         avg = latest.get("avg_rating")
-        avg_str = f" · Ø {avg}/5" if avg else ""
+        avg_str = f" · Ø {html_mod.escape(str(avg))}/5" if avg else ""
         versions_html = "".join(
             '<li class="quiz-version" data-quiz-id="%s">'
             '<span class="ver-label">%s</span>'
