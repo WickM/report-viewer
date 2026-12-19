@@ -1,6 +1,6 @@
 ---
 name: report-viewer
-description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards) via the local report-viewer REST API. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers, not for desktop-only features (Quarto/qmd, Reveal.js).
+description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Reveal.js presentations) via the local report-viewer REST API. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers.
 user-invocable: true
 disable-model-invocation: false
 ---
@@ -48,8 +48,9 @@ fi
 | `md` | Reports, analyses, architecture docs, tables, Mermaid blocks, KaTeX (`$...$` / `$$...$$`) |
 | `html` | Interactive dashboards (Chart.js, Plotly, ECharts), complex web layouts |
 | `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) |
+| `revealjs` | Reveal.js slide presentation from Markdown (slides separated by `---`) |
 
-**Not supported (container):** Quarto/`.qmd`, Reveal.js, `<stem>_files/`. Desktop-only.
+**Not supported (container):** Quarto/`.qmd`, `<stem>_files/`. Desktop-only.
 
 ## 2. Publish a report
 
@@ -104,7 +105,7 @@ Give the URL to the user exactly as returned. **Never** construct URLs yourself.
 - Never invent URLs — only the link returned by the publish call.
 - When `source_path` was used, keep that file patched (working copy ↔ viewer sync).
 - If the backend cannot be started → refuse to run, tell the user to check `/tmp/rv.log`.
-- No Quarto, no `.qmd`, no Reveal.js — those are desktop-only.
+- No Quarto, no `.qmd` — those are desktop-only.
 
 ## 5. Deactivation / fallback
 
@@ -124,5 +125,3 @@ If the backend is unreachable and cannot be started:
 ## 7. References
 
 - Infrastructure plan: `deep-plans/2026-11-21-report-viewer-skill.md`
-- Viewer project: `/media/HA_EXTERN/freigabe/projekte/report-viewer/`
-- Similar skill: `skills/session-closeout/SKILL.md`

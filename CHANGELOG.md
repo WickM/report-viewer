@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.5.1] — 2026-12-19
+
+### Fixed
+- XSS: `quiz_mode`/`quiz_id` Query-Parameter in `<script>`-Tags HTML-escaped (`_script_safe`)
+- XSS: `avg_rating` in Flashcard-Ergebnis-Ausgabe HTML-escaped
+
+### Changed
+- SKILL.md: Reveal.js als unterstütztes Format deklariert (war fälschlich als "ausgeschlossen" markiert)
+- `REPORT_VIEWER_HOST` Default `127.0.0.1` (loopback only); `REPORT_VIEWER_HOST=0.0.0.0` für LAN-Zugriff konfigurierbar
+
 ## [1.5.0] — 2026-12-19
 
 ### Fixed (Security)
