@@ -299,7 +299,7 @@ def api_comments_list():
 @app.route("/api/comments", methods=["POST"])
 def api_comments_add():
     """Add a comment to a report."""
-    data = request.get_json(force=True) or {}
+    data = request.get_json() or {}
     filename = (data.get("filename") or "").strip()
     text = (data.get("text") or "").strip()
     author = (data.get("author") or "Anonym").strip() or "Anonym"
@@ -403,7 +403,7 @@ def api_report_comments_toggle(filename):
     fp = REPORTS_DIR / safe
     if not fp.exists():
         return jsonify({"error": "not found"}), 404
-    data = request.get_json(force=True) or {}
+    data = request.get_json() or {}
     enabled = bool(data.get("enabled", True))
     meta = _load_meta()
     if safe in meta:
@@ -457,7 +457,7 @@ def api_excalidraw_load(filename):
 def api_excalidraw_save(filename):
     """Autosave the current Excalidraw scene (debounced from the client).
     Accepts whatever the bundle's onChange passes (object or array)."""
-    data = request.get_json(force=True)
+    data = request.get_json()
     if data is None:
         return jsonify({"error": "invalid payload"}), 400
     fp = _excalidraw_save_path(filename)
@@ -1008,7 +1008,7 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 @app.route("/api/quiz/result", methods=["POST"])
 def api_quiz_result():
     """Speichere ein Quiz-Ergebnis persistent (außerhalb des Entwicklungsordners)."""
-    data = request.get_json(force=True) or {}
+    data = request.get_json() or {}
     filename = (data.get("filename") or "").strip()
     if not filename:
         return jsonify({"error": "filename required"}), 400
