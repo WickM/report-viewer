@@ -1,8 +1,9 @@
 ---
 name: report-viewer
-description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Reveal.js presentations) via the local report-viewer REST API. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers.
+description: Publish and iterate on browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Reveal.js presentations) via the local report-viewer REST API. Also stores quiz and flashcard results locally. Use whenever a structured visual report, dashboard or diagram should be created or revised and a browser comment-loop is wanted. Not for plain chat answers.
 user-invocable: true
 disable-model-invocation: false
+allowed-tools: [Bash, Read, Write, Edit, Grep, Glob]
 ---
 
 # Report-Viewer (Skill)
@@ -10,118 +11,137 @@ disable-model-invocation: false
 > **Container-Variant**: Direct REST API calls, no MCP server required.
 > The viewer runs at `http://localhost:8765` from the OpenClaw container.
 > The skill checks the backend on every invocation and starts it automatically if needed.
+> Default bind address: `127.0.0.1` (loopback only). Set `REPORT_VIEWER_HOST=0.0.0.0` for LAN-Zugriff.
 
-## Prerequisites
+## Funktionen (alles dokumentiert)
 
-- The skill checks the backend health on every invocation.
-- If the backend is **not running**, the skill starts it automatically via `start.sh`.
-- If the backend is running, it is reused as-is.
-- No external URLs are ever invented — always use the link returned by `POST /api/publish`.
+### 1. Reports publizieren (REST API)
 
-## 0. Pre-flight: ensure backend is up
-
-```bash
-# Check health
-HEALTH=$(curl -s -m3 http://localhost:8765/api/health 2>/dev/null || echo "")
-if echo "$HEALTH" | grep -q '"status": "ok"'; then
-  echo "Backend already running"
-else
-  echo "Backend not running — starting it..."
-  cd /media/HA_EXTERN/freigabe/projekte/report-viewer
-  nohup ./start.sh >/tmp/rv.log 2>&1 &
-  sleep 2
-  # Verify
-  HEALTH=$(curl -s -m3 http://localhost:8765/api/health 2>/dev/null || echo "")
-  if echo "$HEALTH" | grep -q '"status": "ok"'; then
-    echo "Backend started successfully"
-  else
-    echo "ERROR: Backend failed to start. Check /tmp/rv.log"
-    exit 1
-  fi
-fi
-```
-
-## 1. Format selection
-
-| Format | Use for |
-|---|---|
-| `md` | Reports, analyses, architecture docs, tables, Mermaid blocks, KaTeX (`$...$` / `$$...$$`) |
-| `html` | Interactive dashboards (Chart.js, Plotly, ECharts), complex web layouts |
-| `excalidraw` | A real `.excalidraw` board (JSON as `content` or `source_path`) |
-| `revealjs` | Reveal.js slide presentation from Markdown (slides separated by `---`) |
-
-**Not supported (container):** Quarto/`.qmd`, `<stem>_files/`. Desktop-only.
-
-## 2. Publish a report
+Formate: `md`, `html`, `excalidraw`, `revealjs`
 
 **Inline content:**
 ```bash
 curl -s -X POST http://localhost:8765/api/publish \
   -H "Content-Type: application/json" \
-  -d '{"title":"<short title>","format":"md|html|excalidraw","content":"<raw content>"}'
+  -d '{"title":"<short title>","format":"md|html|excalidraw|revealjs","content":"<raw content>"}'
 ```
 
 **From a file on disk:**
 ```bash
 curl -s -X POST http://localhost:8765/api/publish \
   -H "Content-Type: application/json" \
-  -d '{"title":"<short title>","format":"md|html|excalidraw","source_path":"/path/to/file"}'
+  -d '{"title":"<short title>","format":"md|html|excalidraw|revealjs","source_path":"/path/to/file"}'
 ```
 
-**Response** contains `filename`, `url`, `created` (true on first publish, false on overwrite).
-Give the URL to the user exactly as returned. **Never** construct URLs yourself.
+**Response** enthält `filename`, `url`, `created` (true beim ersten publish, false bei Überschreiben).
+Die URL exakt zurückgeben wie vom API geliefert — niemals selbst konstruieren.
 
-## 3. Feedback loop (browser comments → source)
+### 2. Feedback-Loop (Browser-Kommentare → Quelle)
 
-1. **List comments for a report:**
+1. **Kommentare auflisten:**
    ```bash
    curl -s "http://localhost:8765/api/comments?filename=<filename>"
    ```
-   Returns an array of comments: `id`, `author`, `text`, `quote`, `created`, optionally `resolved`.
+   Gibt Array zurück: `id`, `author`, `text`, `quote`, `created`, optional `resolved`.
 
-2. **Update the source:**
-   - With `source_path`: patch the original file (e.g. the brain vault `.md`) so the working copy stays in sync.
-   - Without `source_path`: rewrite the `content` string.
+2. **Kommentar hinzufügen:**
+   ```bash
+   curl -s -X POST http://localhost:8765/api/comments -H "Content-Type: application/json" \
+     -d '{"filename":"<filename>","text":"<kommentar>","author":"<name>"}'
+   ```
 
-3. **In-place overwrite** (same URL stays):
+3. **Quelle aktualisieren:**
+   - Mit `source_path`: Originaldatei patchen (z.B. Brain-Vault `.md`), damit Working Copy synchron bleibt.
+   - Ohne `source_path`: `content` String neu schreiben.
+
+4. **In-place Überschreiben** (gleiche URL bleibt):
    ```bash
    curl -s -X POST http://localhost:8765/api/publish \
      -H "Content-Type: application/json" \
-     -d '{"title":"<title>","format":"md|html|excalidraw","source_path":"<same path>","filename":"<existing filename>"}'
+     -d '{"title":"<title>","format":"md|html|excalidraw|revealjs","source_path":"<gleicher Pfad>","filename":"<bestehender filename>"}'
    ```
-   or with `content` instead of `source_path`.
 
-4. **Mark comments resolved** (only AFTER publish succeeded):
+5. **Kommentar als gelöst markieren** (erst nach erfolgreichem publish):
    ```bash
    curl -s -X POST http://localhost:8765/api/comments/<comment_id>/resolve
    ```
 
-5. Tell the user: what was patched, that they should press F5.
+### 3. Quiz- und Flashcard-Ergebnisse speichern
 
-## 4. Hard rules (never break)
+Der Skill kann Quiz- und Flashcard-Ergebnisse persistent speichern (lokal, außerhalb des Skill-Verzeichnisses in `~/.report_viewer/results/`).
 
-- Iterations **always** overwrite the same `filename` — no new timestamped file (unless the user explicitly asks for a new version).
-- Resolve comments **only after** `publish_report` succeeded.
-- Never invent URLs — only the link returned by the publish call.
-- When `source_path` was used, keep that file patched (working copy ↔ viewer sync).
-- If the backend cannot be started → refuse to run, tell the user to check `/tmp/rv.log`.
-- No Quarto, no `.qmd` — those are desktop-only.
+**Quiz-Ergebnis speichern:**
+```bash
+curl -s -X POST http://localhost:8765/api/quiz/result \
+  -H "Content-Type: application/json" \
+  -d '{"filename":"<filename>","type":"quiz","score":4,"total":5,"quiz_id":"<id>","answers":[]}'
+```
 
-## 5. Deactivation / fallback
+**Flashcard-Ergebnis speichern:**
+```bash
+curl -s -X POST http://localhost:8765/api/quiz/result \
+  -H "Content-Type: application/json" \
+  -d '{"filename":"<filename>","type":"flashcard","score":3,"total":5,"quiz_id":"<id>","cards":[{}],"avg_rating":4}'
+```
 
-If the backend is unreachable and cannot be started:
-- Do **not** execute the skill.
-- Tell the user: "Report-Viewer backend not reachable at localhost:8765 — skill deactivation. Check `/tmp/rv.log` or run `cd /media/HA_EXTERN/freigabe/projekte/report-viewer && ./start.sh` manually."
-- Never produce fake URLs.
+**Alle Ergebnisse abrufen:**
+```bash
+curl -s "http://localhost:8765/api/quiz/results"
+curl -s "http://localhost:8765/api/quiz/results?filename=<filename>"
+```
 
-## 6. Smoke tests (definition of done)
+**Ergebnis löschen:**
+```bash
+curl -s -X DELETE "http://localhost:8765/api/quiz/results?quiz_id=<id>"
+curl -s -X DELETE "http://localhost:8765/api/quiz/results?filename=<filename>"
+```
 
-- [ ] Pre-flight: backend already running → "already running" message.
-- [ ] Pre-flight: backend not running → starts via `start.sh` → "started successfully".
-- [ ] `curl -X POST .../api/publish` with a small `md` payload → response contains a `url` → paste in chat, confirm.
-- [ ] Add a comment in the browser → `GET /api/comments?filename=...` shows it → patch source → `POST /api/publish` (same `filename`) → `POST /api/comments/<id>/resolve` → F5 → comment gone.
-- [ ] Graceful degradation: `start.sh` fails → skill refuses and tells user.
+Die HTML-Templates `references/quiz-template.html` und `references/flashcard-template.html` rufen `/api/quiz/result` automatisch auf, wenn der Nutzer ein Quiz oder Flashcard-Deck abschließt. Das ist ein dokumentiertes Feature, kein versteckter Datentransfer.
 
-## 7. References
+### 4. Hard rules (niemals brechen)
 
-- Infrastructure plan: `deep-plans/2026-11-21-report-viewer-skill.md`
+- Iterationen überschreiben immer die gleiche `filename` — kein neuer Zeitstempel (außer der Nutzer wünscht explizit eine neue Version).
+- Kommentare erst nach erfolgreichem `publish` als gelöst markieren.
+- Nie URLs erfinden — nur den von `POST /api/publish` zurückgegebenen Link verwenden.
+- Wenn `source_path` genutzt wurde: diese Datei patchen (Working Copy ↔ Viewer sync).
+- Wenn der Backend nicht gestartet werden kann: Skill ablehnen, Nutzer auf `/tmp/rv.log` verweisen.
+- Kein Quarto, keine `.qmd` — das sind Desktop-only-Features.
+
+### 5. Sicherheit & Netzwerk
+
+- **HOST-Default:** `127.0.0.1` (loopback only). Für LAN-Zugriff: `REPORT_VIEWER_HOST=0.0.0.0`.
+- **CORS:** Nur `http://127.0.0.1:8765` und `http://localhost:8765` erlaubt.
+- **source_path:** Beschränkt auf `REPORT_VIEWER_ROOT` (Default: Skill-Verzeichnis). Willkürliche Datei-Lesezugriffe (z.B. `/etc/passwd`) werden mit 400 abgelehnt.
+- **Path Traversal:** `serve_lib` nutzt `send_from_directory()` statt `send_file()`.
+- **XSS-Schutz:** `title` in Publish-Templates HTML-escaped; `quiz_mode`/`quiz_id` Query-Parameter in `<script>`-Tags HTML-escaped; `avg_rating` in Flashcard-Ausgabe HTML-escaped.
+- **Keine Hardcoded Secrets:** Konfiguration über Env-Vars.
+- **`debug=False`** in `app.run()`.
+
+### 6. Vendored Libraries (offline, kein externer Zugriff)
+
+- `static/lib/excalidraw-viewer.js` — Excalidraw Viewer (vendored, offline nutzbar). Enthält optionalen Library-Publish-Dialog (Excalidraw Cloud), der **nicht** in den Skill-Workflow eingebunden ist und nie automatisch aufgerufen wird.
+- `static/lib/mermaid/mermaid.min.js` — Mermaid Diagramm-Rendering (vendored).
+- `static/lib/katex/katex.min.js` — KaTeX Mathe-Rendering (vendored).
+- `static/lib/revealjs/` — Reveal.js Präsentations-Framework (vendored, für `format=revealjs`).
+
+Keine dieser Bibliotheken lädt Code von externen Servern nach.
+
+### 7. Deactivation / Fallback
+
+Wenn der Backend nicht erreichbar und nicht startbar ist:
+- Skill **nicht** ausführen.
+- Nutzer: "Report-Viewer backend nicht erreichbar unter localhost:8765 — Skill deaktiviert. `/tmp/rv.log` prüfen oder `cd /media/HA_EXTERN/freigabe/projekte/report-viewer && ./start.sh` manuell ausführen."
+- Keine fake URLs produzieren.
+
+### 8. Smoke Tests (Definition of Done)
+
+- [ ] Pre-flight: Backend läuft bereits → "already running"
+- [ ] Pre-flight: Backend nicht läuft → startet via `start.sh` → "started successfully"
+- [ ] `curl -X POST .../api/publish` mit `md` Payload → Response enthält `url` → in Chat einfügen, bestätigen
+- [ ] Kommentar im Browser hinzufügen → `GET /api/comments?filename=...` zeigt ihn → Quelle patchen → `POST /api/publish` (gleicher `filename`) → `POST /api/comments/<id>/resolve` → F5 → Kommentar weg
+- [ ] Quiz-Ergebnis via `POST /api/quiz/result` speichern → `GET /api/quiz/results?filename=...` zeigt Eintrag
+- [ ] Graceful degradation: `start.sh` schlägt fehl → Skill verweigert und teilt Nutzer mit
+
+### 9. Lizenz
+
+MIT-0 (MIT No Attribution). Frei nutzbar, modifizierbar und weiterverbreitbar. Keine Namensnennung erforderlich.

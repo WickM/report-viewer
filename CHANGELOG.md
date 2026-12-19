@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.2] — 2026-12-19
+
+### Changed
+- SKILL.md: Alle Funktionen dokumentiert (Quiz/Flashcard-Ergebnis-Speicherung, Reveal.js, vendored Libraries, Sicherheits-Notes)
+- `allowed-tools` Frontmatter ergänzt (Bash, Read, Write, Edit, Grep, Glob)
+- Lizenz auf MIT-0 umgestellt
+
 ## [1.5.1] — 2026-12-19
 
 ### Fixed
