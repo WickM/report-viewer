@@ -110,10 +110,10 @@ Die HTML-Templates `references/quiz-template.html` und `references/flashcard-tem
 ### 5. Sicherheit & Netzwerk
 
 - **HOST-Default:** `127.0.0.1` (loopback only).
-- **LAN-Zugriff:** `REPORT_VIEWER_HOST=0.0.0.0` braucht `REPORT_VIEWER_TOKEN`, sonst startet der Server nicht. Hostname/IP zusätzlich in `REPORT_VIEWER_ALLOWED_HOSTS` (kommagetrennt). Browser: einmal `/?token=<token>` öffnen; API: `Authorization: Bearer <token>`. HTTP ist unverschlüsselt, nur in vertrauenswürdigen Netzen nutzen.
+- **LAN-Zugriff:** Einstellungen in `~/.report_viewer/env` (liest `start.sh`): `REPORT_VIEWER_HOST=0.0.0.0`, `REPORT_VIEWER_BASE_URL=http://<ip>:8765`, weitere Namen/IPs in `REPORT_VIEWER_ALLOWED_HOSTS`. Geräte im Netz brauchen ein Token: `REPORT_VIEWER_TOKEN` oder automatisch `~/.report_viewer/token`. Browser: einmal `/?token=<token>` öffnen. Aufrufe von localhost (Agent) brauchen keines. HTTP ist unverschlüsselt.
 - **Host- und Origin-Check:** unbekannter `Host` und fremde `Origin` bei Schreibzugriffen werden abgelehnt.
 - **Markdown:** rohes HTML wird escaped, Mermaid läuft mit `securityLevel: strict`, Seiten haben eine CSP mit Nonce.
-- **HTML-Reports mit Skripten** laufen in einem sandboxed iframe ohne Zugriff auf API und Kommentare. Kommentiert wird über das 💬-Panel (kein Text-Markieren). Ausnahme: `POST /api/quiz/result` ist aus der Sandbox erlaubt (nicht bei gesetztem Token).
+- **HTML-Reports mit Skripten** laufen in einem sandboxed iframe ohne Zugriff auf API und Kommentare. Kommentiert wird über das 💬-Panel (kein Text-Markieren). Ausnahme: `POST /api/quiz/result` ist aus der Sandbox erlaubt.
 - **Ältere Reports** (vor 1.5.3) mit Skripten laufen ebenfalls in der Sandbox; neu publizieren stellt Text-Markieren für md/excalidraw/revealjs wieder her.
 - **source_path:** beschränkt auf `REPORT_VIEWER_ROOT` (Default: Skill-Verzeichnis). Für Dateien außerhalb (z.B. Brain-Vault) `REPORT_VIEWER_ROOT` setzen oder `content` senden.
 

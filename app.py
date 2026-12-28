@@ -224,6 +224,20 @@ CORS(app, resources={
 
 TOKEN = os.environ.get("REPORT_VIEWER_TOKEN", "")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def _file_token() -> str:
+    """Token aus ~/.report_viewer/token lesen, beim ersten Mal erzeugen (0600)."""
+    path = DATA_DIR / "token"
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(24))
+    return path.read_text().strip()
+
+
+if HOST not in LOOPBACK and not TOKEN:
+    TOKEN = _file_token()
 ALLOWED_HOSTS = LOOPBACK | {urlsplit(BASE_URL).hostname} | {
     h.strip().lower() for h in os.environ.get("REPORT_VIEWER_ALLOWED_HOSTS", "").split(",") if h.strip()
 }
@@ -240,8 +254,13 @@ def _guard():
         if origin and urlsplit(origin).netloc != request.host:
             if not (origin == "null" and request.path == "/api/quiz/result"):
                 return jsonify({"error": "cross-origin request rejected"}), 403
+    # Ohne Token: lokale Aufrufe (Agent), Health, Static und Quiz-Ergebnisse aus
+    # der Sandbox (kann keinen Cookie senden; nur Schreiben validierter Werte).
+    sandbox_quiz = (request.method == "POST" and request.path == "/api/quiz/result"
+                    and request.headers.get("Origin") == "null")
     if not TOKEN or request.method == "OPTIONS" or request.path == "/api/health" \
-            or request.path.startswith("/static/"):
+            or request.path.startswith("/static/") or sandbox_quiz \
+            or request.remote_addr in ("127.0.0.1", "::1"):
         return None
     auth = request.headers.get("Authorization", "")
     supplied = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("rv_token", "")
@@ -1655,6 +1674,4 @@ if __name__ == "__main__":
     log.info(f"Report-Viewer MCP starting on {HOST}:{PORT}")
     log.info(f"Reports dir: {REPORTS_DIR}")
     log.info(f"Base URL: {BASE_URL}")
-    if HOST not in LOOPBACK and not TOKEN:
-        raise SystemExit("REPORT_VIEWER_HOST is not loopback: set REPORT_VIEWER_TOKEN.")
     app.run(host=HOST, port=PORT, debug=False)
