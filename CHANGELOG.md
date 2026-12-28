@@ -4,7 +4,7 @@
 
 - Fix: Kommentare/Quiz-Parameter waren durch HTML-Escaping in `<script>` kaputt.
 - Security: Script-Injection über Markdown, Excalidraw-JSON und Dateinamen geschlossen.
-- Security: CSP, Sandbox für skriptende HTML-Reports, Host-/Origin-Check, Token-Pflicht außerhalb von loopback.
+- Security: CSP, Sandbox für skriptende HTML-Reports, Host-/Origin-Check, Token-Pflicht außerhalb von loopback (abschaltbar mit `REPORT_VIEWER_AUTH=off`).
 - Validierung für `filename`, Excalidraw-JSON und Quiz-Ergebnisse.
 
 ## [1.5.2] — 2026-12-19

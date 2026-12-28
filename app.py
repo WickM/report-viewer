@@ -236,7 +236,11 @@ def _file_token() -> str:
     return path.read_text().strip()
 
 
-if HOST not in LOOPBACK and not TOKEN:
+# Token ist Standard außerhalb von loopback; REPORT_VIEWER_AUTH=off schaltet ihn ab.
+AUTH_OFF = os.environ.get("REPORT_VIEWER_AUTH", "").strip().lower() == "off"
+if AUTH_OFF:
+    TOKEN = ""
+elif HOST not in LOOPBACK and not TOKEN:
     TOKEN = _file_token()
 ALLOWED_HOSTS = LOOPBACK | {urlsplit(BASE_URL).hostname} | {
     h.strip().lower() for h in os.environ.get("REPORT_VIEWER_ALLOWED_HOSTS", "").split(",") if h.strip()
@@ -1674,4 +1678,6 @@ if __name__ == "__main__":
     log.info(f"Report-Viewer MCP starting on {HOST}:{PORT}")
     log.info(f"Reports dir: {REPORTS_DIR}")
     log.info(f"Base URL: {BASE_URL}")
+    if AUTH_OFF and HOST not in LOOPBACK:
+        log.warning("REPORT_VIEWER_AUTH=off: jedes Gerät im Netz kann Reports lesen, ändern und löschen.")
     app.run(host=HOST, port=PORT, debug=False)
