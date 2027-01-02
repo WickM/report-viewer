@@ -1,0 +1,170 @@
+"""Run: python -m unittest discover tests   (needs the runtime packages only)"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+TMP = tempfile.TemporaryDirectory()
+for key in [k for k in os.environ if k.startswith("REPORT_VIEWER_")]:
+    del os.environ[key]
+os.environ["REPORT_VIEWER_DATA_DIR"] = TMP.name
+os.environ["REPORT_VIEWER_RESULTS_DIR"] = TMP.name + "/results"
+OLD = Path(TMP.name) / "comments"
+OLD.mkdir()
+(OLD / "old.html.json").write_text(json.dumps([
+    {"id": 1, "filename": "old.html", "author": "A", "text": "x", "quote": "", "created": "", "resolved": True},
+    {"id": 2, "filename": "old.html", "author": "A", "text": "y", "quote": "q", "created": ""}]))
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import app as viewer  # noqa: E402
+from rv_store import diff_lines  # noqa: E402
+
+BROWSER = {"Origin": "http://localhost"}
+
+
+class ViewerTest(unittest.TestCase):
+    n = 0
+
+    def setUp(self):
+        self.c = viewer.app.test_client()
+        ViewerTest.n += 1
+        self.f = f"r{self.n}.html"
+        self.publish("# One")
+
+    def publish(self, content, fmt="md", **extra):
+        r = self.c.post("/api/publish", json={"title": "T", "format": fmt, "content": content,
+                                              "filename": self.f, **extra})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json
+
+    def comment(self, text="hi", **extra):
+        return self.c.post("/api/comments", json={"filename": self.f, "text": text, **extra}).json
+
+    def feedback(self, after=0, wait=0):
+        return self.c.get(f"/api/feedback?filename={self.f}&after={after}&wait={wait}").json
+
+    def test_parallel_comments_are_all_stored(self):
+        def post():
+            viewer.app.test_client().post("/api/comments", json={"filename": self.f, "text": "x"})
+        threads = [threading.Thread(target=post) for _ in range(50)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        items = self.c.get(f"/api/comments?filename={self.f}").json
+        self.assertEqual((len(items), len({c["id"] for c in items})), (50, 50))
+
+    def test_old_comment_files_are_upgraded(self):
+        items = self.c.get("/api/comments?filename=old.html").json
+        self.assertEqual([c["status"] for c in items], ["done", "open"])
+
+    def test_damaged_file_is_kept(self):
+        path = viewer.store.comments_dir / (self.f + ".json")
+        path.write_text("[{broken")
+        self.comment()
+        self.assertEqual(len(viewer.store.comments(self.f)), 1)
+        self.assertEqual(len(list(path.parent.glob(f"{self.f}.json.corrupt-*"))), 1)
+
+    def test_waiting_agent_gets_whole_batch(self):
+        got = {}
+        t = threading.Thread(target=lambda: got.update(
+            viewer.app.test_client().get(f"/api/feedback?filename={self.f}&wait=10").json))
+        t.start()
+        time.sleep(0.3)
+        self.assertTrue(self.c.get(f"/api/reports/{self.f}/state").json["agent_waiting"])
+        start = time.time()
+        self.c.post("/api/feedback", json={"filename": self.f, "comments": [
+            {"text": "a"}, {"text": "b", "kind": "question"}]})
+        t.join()
+        self.assertLess(time.time() - start, 2)
+        self.assertEqual([c["kind"] for c in got["comments"]], ["change", "question"])
+        self.assertFalse(self.c.get(f"/api/reports/{self.f}/state").json["agent_waiting"])
+        self.assertFalse(self.feedback(got["cursor"])["has_feedback"])
+
+    def test_thread_and_status(self):
+        cid = self.comment()["id"]
+        cursor = self.feedback()["cursor"]
+        c = self.c.post(f"/api/comments/{cid}/replies", json={"text": "which?", "status": "needs_input"}).json
+        self.assertEqual((c["status"], c["replies"][0]["role"]), ("needs_input", "agent"))
+        self.assertFalse(self.feedback(cursor)["has_feedback"])
+        c = self.c.post(f"/api/comments/{cid}/replies", json={"text": "this", "role": "agent"},
+                        headers=BROWSER).json
+        self.assertEqual((c["status"], c["replies"][1]["role"]), ("open", "user"))
+        self.assertEqual(self.feedback(cursor)["comments"][0]["id"], cid)
+        self.c.post(f"/api/comments/{cid}/resolve")
+        self.assertFalse(self.feedback()["has_feedback"])
+        self.c.patch(f"/api/comments/{cid}", json={"status": "open"}, headers=BROWSER)
+        self.assertTrue(self.feedback(cursor)["has_feedback"])
+
+    def test_bad_input(self):
+        cid = self.comment()["id"]
+        for method, url, body in [
+                ("patch", f"/api/comments/{cid}", {"status": "x"}), ("patch", f"/api/comments/{cid}", {"text": " "}),
+                ("patch", f"/api/comments/{cid}", []), ("post", "/api/comments", {"filename": self.f, "text": 5}),
+                ("post", "/api/feedback", {"filename": self.f, "comments": [{}]}),
+                ("post", "/api/publish", {"content": 5})]:
+            self.assertEqual(getattr(self.c, method)(url, json=body).status_code, 400, (url, body))
+        self.assertEqual(self.c.patch("/api/comments/5", json={"status": "done"}).status_code, 404)
+        self.assertEqual(self.c.get("/api/feedback?filename=none.html").status_code, 404)
+        r = self.c.patch(f"/api/comments/{cid}", json={"status": "done"}, headers={"Origin": "http://evil"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_approval_belongs_to_a_revision(self):
+        url = f"/api/reports/{self.f}/approve"
+        self.assertEqual(self.c.post(url, json={"revision": 9}).status_code, 409)
+        self.c.post(url, json={"revision": 1})
+        self.assertTrue(self.feedback()["approved"])
+        self.publish("# Two")
+        self.assertFalse(self.feedback()["approved"])
+
+    def test_publish_keeps_settings_and_resolves(self):
+        self.c.put(f"/api/reports/{self.f}/comments", json={"enabled": False})
+        cid = self.comment()["id"]
+        r = self.publish("# Two", resolve=[cid, 1])
+        self.assertEqual((r["revision"], r["resolved"], r["created"]), (2, [cid], False))
+        self.assertFalse(self.c.get(f"/api/reports/{self.f}").json["comments_enabled"])
+        self.assertEqual(self.publish("# Two")["revision"], 2)
+
+    def test_excalidraw_autosave_does_not_hide_new_version(self):
+        self.publish('{"elements":[]}', "excalidraw")
+        url = f"/api/reports/{self.f}/excalidraw"
+        self.c.post(url + "?rev=2", json=[{"id": "old"}])
+        self.assertTrue(self.publish('{"elements":[{"id":"n"}]}', "excalidraw")["autosave_replaced"])
+        self.assertFalse(self.c.get(url).json["saved"])
+        self.assertEqual(self.c.post(url + "?rev=2", json=[]).status_code, 409)
+
+    def test_revisions_diff_and_cleanup(self):
+        self.publish("# One\n\nnew <b>x</b>")
+        page = self.c.get(f"/diff/{self.f}").text
+        self.assertIn("&lt;", page)
+        self.assertNotIn("<b>x</b>", page)
+        self.assertIn("One", self.c.get(f"/raw/{self.f}?rev=1").text)
+        self.assertEqual(self.c.get(f"/raw/{self.f}?rev=7").status_code, 404)
+        self.c.delete(f"/api/reports/{self.f}")
+        self.assertEqual(viewer.store.revisions(self.f), [])
+        self.assertEqual(diff_lines("a b", "a c")[0], ["-", [[False, "a "], [True, "b"]]])
+
+    def test_old_revisions_are_pruned(self):
+        for i in range(25):
+            self.publish(f"v{i}")
+        self.assertEqual(viewer.store.revisions(self.f), list(range(7, 27)))
+
+    def test_dashboard_keeps_published_format(self):
+        self.publish("a\n\n---\n\nb", "revealjs")
+        page = self.c.get("/", headers={"Accept-Language": "en"}).text
+        self.assertIn("Newest first", page)
+        self.assertEqual(viewer._load_meta()[self.f]["format"], "revealjs")
+
+    def test_math(self):
+        html = viewer.render_markdown(r"$a<b$ and $$\begin{x}1\\2\end{x}$$, costs $5 and $10, \$x, `echo $A $B`")
+        self.assertEqual(html.count("data-tex="), 2)
+        self.assertIn('data-tex="a&lt;b"', html)
+        self.assertIn(r"1\\2", html)
+        self.assertIn("$5 and $10", html)
+        self.assertIn("<code>echo $A $B</code>", html)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,23 +1,27 @@
 # Report-Viewer
 
-Browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards) with a built-in comment loop. Served at `http://localhost:8765` from the OpenClaw container.
+Browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidraw boards, Reveal.js slides) with a feedback loop between reader and agent. Works with any agent that can run `curl`.
 
 ## Quick Start
 
 ```bash
-python3 app.py
+./start.sh
 # → http://localhost:8765
 ```
 
-The skill (`SKILL.md`) automatically starts the backend on every invocation if it is not already running.
+Needs Python 3.9+ and bash. `SKILL.md` describes the workflow for agents, including settings and security.
 
 ## What the viewer can do
 
 ### 1. Publish reports
-`POST /api/publish` publishes or overwrites a report as Markdown (`md`), HTML (`html`) or Excalidraw (`excalidraw`). Every published file is served under `/view/<filename>`.
+`POST /api/publish` publishes or revises a report (`md`, `html`, `excalidraw`, `revealjs`, `flashcard`). It is served under `/view/<filename>`; the URL stays the same across versions, and `/diff/<filename>` shows what changed.
 
-### 2. Comment loop
-Readers can mark text and add comments in the browser (`/view/<filename>`). The skill lists comments via `GET /api/comments?filename=...`, you patch the source, re-publish with the same `filename`, and resolve comments with `POST /api/comments/<id>/resolve`.
+### 2. Feedback loop
+Readers mark text, or click an image or diagram, and collect comments in a sidebar. **Send** hands them over as one batch. The agent waits with `scripts/wait-feedback.sh <filename>`, answers in threads, sets a status and publishes a new version. The page shows all of this live. **Approve** ends the loop.
+
+Plain REST cannot wake an agent that has ended its turn. The sidebar therefore shows whether an agent is waiting, and comments stay stored until it asks.
+
+Drafts live in the browser (`localStorage`) until they are sent.
 
 ### 3. Interactive quizzes (working)
 HTML quiz pages served under `/view/<filename>`. Supported question types:
@@ -32,7 +36,7 @@ HTML quiz pages served under `/view/<filename>`. Supported question types:
 Quiz results post to `/api/quiz/result` on completion and appear on `/quiz-results`.
 
 ### 4. Flashcards (working)
-Flashcard pages served under `/view/<filename>`. Each card shows a question on the front; the learner flips it, then rates it right or wrong. Card data is `{ q, a }`. Flashcards do **not** post results yet.
+Flashcard pages served under `/view/<filename>`. Each card shows a question on the front; the learner flips it, then rates it right or wrong. Card data is `{ q, a }`. Results post to `/api/quiz/result`.
 
 ### 5. Templates in `references/`
 - `quiz-template.html` — quiz page with placeholder `QUESTIONS` array
@@ -48,10 +52,18 @@ Flashcard pages served under `/view/<filename>`. Each card shows a question on t
 | GET | `/api/health` | Health check |
 | GET | `/api/reports` | List all reports |
 | DELETE | `/api/reports/<filename>` | Delete report + comments |
-| GET | `/api/comments` | List comments (`?filename=` for one report) |
-| POST | `/api/comments` | Add a comment |
+| GET | `/api/comments` | List comments (`?filename=`, `?status=open,needs_input`) |
+| POST | `/api/comments` | Add one comment |
+| PATCH | `/api/comments/<id>` | Change `status`, `text` or `kind` |
+| POST | `/api/comments/<id>/replies` | Reply in the thread, optional `status` |
+| POST | `/api/comments/<id>/resolve` | Mark as done |
 | DELETE | `/api/comments/<id>` | Delete a comment |
-| POST | `/api/comments/<id>/resolve` | Mark as resolved |
+| POST | `/api/feedback` | Submit several comments at once |
+| GET | `/api/feedback` | Agent: new feedback (`?filename=&after=<cursor>&wait=<0-55>`) |
+| GET | `/api/reports/<filename>/state` | Browser: live state (`?since=<token>&wait=<0-25>`) |
+| POST | `/api/reports/<filename>/approve` | Approve the current version |
+| GET | `/api/reports/<filename>/revisions` | Stored versions |
+| GET | `/diff/<filename>` | Changes between versions (`?from=&to=`) |
 | POST | `/api/quiz/result` | Save a quiz attempt result |
 | GET | `/api/quiz/results` | List all quiz results |
 | DELETE | `/api/quiz/results` | Delete quiz results |
@@ -59,16 +71,12 @@ Flashcard pages served under `/view/<filename>`. Each card shows a question on t
 | GET | `/view/<filename>` | Serve a published report |
 | GET | `/quiz/<filename>` | Serve quiz template (legacy query mode) |
 
-## Working links (local network)
+## Tests
 
-- Health: `http://192.168.0.6:8765/api/health`
-- Quiz example (all types): `http://192.168.0.6:8765/view/quiz-beispiel-alle-formate-v1.html`
-- Flashcards: `http://192.168.0.6:8765/view/flashcards-llm-governance-eu-ai-act.html`
-- Quiz dashboard: `http://192.168.0.6:8765/quiz-results`
-
-## OpenClaw Skill
-
-`SKILL.md` in the repo root is the OpenClaw skill — auto-starts the backend, publishes, and handles the comment loop.
+```bash
+~/.report_viewer/venv/bin/python -m unittest discover tests
+node tests/e2e.cjs   # browser test, see the header of the file
+```
 
 ## Design decision: static assets
 
@@ -76,7 +84,7 @@ The viewer bundles `static/lib/mermaid/mermaid.min.js`, `static/lib/katex/*` and
 
 **Why:**
 
-- **Offline-first:** The viewer runs in the local HA network without external network access.
+- **Offline-first:** The viewer works without external network access (exception: Excalidraw, see `SKILL.md`).
 - **No build step:** The skill starts with `python3 app.py` and needs no `npm` or bundler on the target.
 - **Deterministic:** Same library versions on every machine; no "works on my machine" from CDN version drift.
 
@@ -89,23 +97,6 @@ The viewer bundles `static/lib/mermaid/mermaid.min.js`, `static/lib/katex/*` and
 
 These are procedure skills without an interactive UI, so they don't need UI libraries. The report-viewer is a special case because it serves an interactive HTML page. That's why it bundles its own libraries.
 
-Update libraries via `/config/clawd/build/excalidraw && npm run build` → `static/lib/`.
-
 ## License
 
-Apache-2.0
-
-## LAN-Zugriff und Token
-
-Standard ist `127.0.0.1` (nur lokal). Einstellungen in `~/.report_viewer/env` (liest `start.sh`):
-
-```bash
-REPORT_VIEWER_HOST=0.0.0.0
-REPORT_VIEWER_BASE_URL=http://<ip>:8765
-# REPORT_VIEWER_ALLOWED_HOSTS=<weitere Namen/IPs, kommagetrennt>
-# REPORT_VIEWER_AUTH=off
-```
-
-Außerhalb von localhost ist ein Token Pflicht (`REPORT_VIEWER_TOKEN` oder automatisch `~/.report_viewer/token`). Im Browser einmal `/?token=<token>` öffnen.
-
-- **Token abschalten:** `REPORT_VIEWER_AUTH=off` in `~/.report_viewer/env`, danach Server neu starten. Standard ist mit Token. Ohne Token kann jedes Gerät im Netz (Gäste, IoT, VPN) Reports lesen, ändern, löschen und Kommentare anlegen, die ein Agent als Änderungswünsche liest. Nur in Netzen nutzen, denen du vertraust. Host-/Origin-Check und Sandbox bleiben aktiv.
+MIT-0

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.8.0
+
+### Added
+- Comment sidebar: drafts sent as one batch, threads, status, change/question, approval, undo, comments on the whole report, phone layout, German and English.
+- `GET /api/feedback` long-polls for new feedback; `scripts/wait-feedback.sh` wraps it for any agent.
+- Live updates in the browser, and a display of whether an agent is waiting.
+- Versions per report (`REPORT_VIEWER_REVISIONS`) with `/diff/<filename>`.
+- `publish` accepts `resolve`, and returns `revision`.
+- Unit tests and a browser test.
+
+### Fixed
+- Comments were lost when two were saved at the same time; the same applied to quiz results and metadata.
+- Comments on text with bold parts or links, and on repeated text, are marked at the right place.
+- Resolved comments are shown as done. The close button works.
+- Republishing no longer re-enables disabled comments, and an old Excalidraw autosave no longer hides the new version.
+- Formulas in Markdown render. `$` in code and prices is left alone.
+- The dashboard no longer changes the format of Reveal.js reports.
+- `start.sh` respects `REPORT_VIEWER_PORT` and does not start a second server.
+
+### Changed
+- `created` in the publish response is `true` for the first publish even if `filename` was given.
+- Log file moved to `~/.report_viewer/rv.log`. `SKILL.md` is in English.
+
 ## 1.5.3
 
 - Fix: Kommentare/Quiz-Parameter waren durch HTML-Escaping in `<script>` kaputt.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Report-Viewer MCP — Web viewer + parser backend.
-Flask app with REST API for OpenClaw MCP integration.
+"""Report-Viewer — web viewer, parser and feedback backend.
+Flask app with a REST API that any agent can use through HTTP.
 Runs on localhost:8765 by default.
 """
 
@@ -19,6 +19,10 @@ from flask_cors import CORS
 from markdown_it import MarkdownIt
 import html as _html
 
+from rv_store import KINDS, STATUSES, Store, atomic_write, diff_lines, read_json
+
+VERSION = "1.8.0"
+
 
 def _script_safe(value):
     """Wert als JS-Literal in ein <script>-Tag einbetten.
@@ -36,7 +40,7 @@ def _script_safe(value):
 BASE_DIR = Path(__file__).parent
 # Data root: user-level, project-independent. Reports/comments live here, not
 # inside the skill/code dir - portable across projects and agent copies.
-DATA_DIR = Path.home() / ".report_viewer"
+DATA_DIR = Path(os.environ.get("REPORT_VIEWER_DATA_DIR") or Path.home() / ".report_viewer")
 REPORTS_DIR = DATA_DIR / "reports"
 STATIC_DIR = BASE_DIR / "static"
 TEMPLATES_DIR = BASE_DIR / "templates"
@@ -52,11 +56,11 @@ BASE_URL = os.environ.get("REPORT_VIEWER_BASE_URL", f"http://localhost:{PORT}")
 SOURCE_ROOT = Path(os.environ.get("REPORT_VIEWER_ROOT", str(BASE_DIR))).resolve()
 
 # ---------------------------------------------------------------------------
-# Comment storage (JSON files — CIFS doesn't support SQLite locking)
+# Comment, metadata and revision storage (see rv_store.py)
 # ---------------------------------------------------------------------------
 
-COMMENTS_DIR = DATA_DIR / "comments"
-COMMENTS_DIR.mkdir(parents=True, exist_ok=True)
+store = Store(DATA_DIR / "comments", DATA_DIR / "revisions",
+              int(os.environ.get("REPORT_VIEWER_REVISIONS", "20")))
 
 # Quiz-Ergebnisse: persistent, außerhalb des Entwicklungsordners.
 # Default ~/.local/share/report-viewer/results, überschreibbar via REPORT_VIEWER_RESULTS_DIR.
@@ -71,15 +75,17 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 META_PATH = REPORTS_DIR / "_meta.json"
 
 def _load_meta() -> dict:
-    if not META_PATH.exists():
-        return {}
-    try:
-        return json.loads(META_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    with store.lock:
+        return read_json(META_PATH, {})
 
 def _save_meta(meta: dict) -> None:
-    META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write(META_PATH, json.dumps(meta, ensure_ascii=False, indent=2))
+
+def _update_meta(filename: str, **values) -> None:
+    with store.lock:
+        meta = _load_meta()
+        meta.setdefault(filename, {}).update(values)
+        _save_meta(meta)
 
 def _detect_format(html: str) -> str:
     """Format aus dem gepublizierten HTML raten (nur für Backfill)."""
@@ -98,10 +104,16 @@ def _detect_format(html: str) -> str:
 
 def _backfill_meta() -> dict:
     """Meta für Reports ohne Eintrag nachtragen: Titel aus <title>, Format erkannt."""
+    with store.lock:
+        return _backfill_meta_locked()
+
+def _backfill_meta_locked() -> dict:
     meta = _load_meta()
     changed = False
     for f in REPORTS_DIR.glob("*.html"):
-        if f.name in meta:
+        if meta.get(f.name, {}).get("trusted_template"):
+            continue  # Format ist vom Publish her bekannt
+        if f.name in meta and "title" in meta[f.name]:
             # Format neu bestimmen, falls sich die Erkennung geändert hat (Titel behalten)
             try:
                 new_fmt = _detect_format(f.read_text(encoding="utf-8"))
@@ -117,47 +129,13 @@ def _backfill_meta() -> dict:
             continue
         m = re.search(r"<title>(.*?)</title>", html, re.DOTALL)
         title = m.group(1).strip() if m else f.stem
-        meta[f.name] = {"title": title, "format": _detect_format(html),
-                        "created": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(f.stat().st_mtime))}
+        meta.setdefault(f.name, {}).update(
+            title=title, format=_detect_format(html),
+            created=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(f.stat().st_mtime)))
         changed = True
     if changed:
         _save_meta(meta)
     return meta
-
-def _safe_name(filename: str) -> str:
-    """Map filename -> safe JSON path inside .comments/."""
-    return filename.replace("/", "_").replace("..", "_") + ".json"
-
-def _load_comments(filename: str) -> list:
-    fp = COMMENTS_DIR / _safe_name(filename)
-    if not fp.exists():
-        return []
-    try:
-        return json.loads(fp.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-
-def _save_comments(filename: str, comments: list) -> None:
-    fp = COMMENTS_DIR / _safe_name(filename)
-    fp.write_text(json.dumps(comments, ensure_ascii=False), encoding="utf-8")
-
-def _add_comment(filename: str, author: str, text: str, quote: str = "", card_ref=None, excal_id=None) -> dict:
-    comments = _load_comments(filename)
-    entry = {
-        "id": int(time.time() * 1000),
-        "filename": filename,
-        "author": author,
-        "text": text,
-        "quote": quote,
-        "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-    }
-    if card_ref is not None:
-        entry["card_ref"] = card_ref
-    if excal_id:
-        entry["excal_id"] = excal_id
-    comments.append(entry)
-    _save_comments(filename, comments)
-    return entry
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -178,36 +156,50 @@ md.enable("table")
 md.enable("strikethrough")
 
 
+def _math_rule(state, silent):
+    """Inline rule for $x$ and $$x$$. Never fires inside code.
+
+    Like Pandoc, a single $ only opens before and closes after a non-space, and a
+    closing $ is not followed by a digit, so "$5 and $10" stays text.
+    """
+    src, pos, end = state.src, state.pos, state.posMax
+    if src[pos] != "$":
+        return False
+    mark = "$$" if src.startswith("$$", pos) else "$"
+    start = pos + len(mark)
+    close = src.find(mark, start, end)
+    while close > 0 and src[close - 1] == "\\":
+        close = src.find(mark, close + 1, end)
+    if close <= start:
+        return False
+    tex = src[start:close]
+    if mark == "$" and (tex[0].isspace() or tex[-1].isspace() or "\n" in tex
+                        or src[close + 1:close + 2].isdigit()):
+        return False
+    if not silent:
+        token = state.push("math", "", 0)
+        token.content = tex.strip()
+        token.markup = mark
+    state.pos = close + len(mark)
+    return True
+
+
+def _math_html(self, tokens, idx, options, env):
+    block = tokens[idx].markup == "$$"
+    tex = _html.escape(tokens[idx].content)
+    return f'<span class="katex-{"block" if block else "inline"}" data-tex="{tex}">{tex}</span>'
+
+
+md.inline.ruler.before("escape", "math", _math_rule)
+md.add_render_rule("math", _math_html)
+
+
 def render_markdown(text: str) -> str:
-    """Render markdown to HTML with Mermaid and KaTeX placeholders."""
-    html = md.render(text)
-
-    def mermaid_replace(match):
-        code = match.group(1).strip()
-        return f'<div class="mermaid">\n{code}\n</div>'
-
-    html = re.sub(
+    """Render markdown to HTML with Mermaid and KaTeX placeholders (see report.js)."""
+    return re.sub(
         r'<pre><code class="language-mermaid">\s*(.*?)\s*</code></pre>',
-        mermaid_replace,
-        html,
-        flags=re.DOTALL,
-    )
-
-    # KaTeX nur in Textknoten ersetzen, nie innerhalb von Tags/Attributen.
-    def katex_span(cls, left, right):
-        def repl(m):
-            tex = m.group(1).strip()
-            attr = tex.replace('"', "&quot;")
-            return f'<span class="{cls}" data-tex="{attr}">{left}{tex}{right}</span>'
-        return repl
-
-    parts = re.split(r'(<[^>]*>)', html)
-    for n in range(0, len(parts), 2):
-        t = re.sub(r'\$\$(.*?)\$\$', katex_span("katex-block", "\\[", "\\]"), parts[n], flags=re.DOTALL)
-        parts[n] = re.sub(r'(?<!\$)\$([^\$\n]+?)\$(?!\$)', katex_span("katex-inline", "\\(", "\\)"), t)
-    html = "".join(parts)
-
-    return html
+        lambda m: f'<div class="mermaid">\n{m.group(1)}\n</div>',
+        md.render(text), flags=re.DOTALL)
 
 
 _NONCE_MARK = "__CSP_NONCE__"
@@ -288,32 +280,8 @@ def _headers(resp):
 # Comment widget HTML (injected into /view/ pages)
 # ---------------------------------------------------------------------------
 
-COMMENT_WIDGET_HTML = '''
-<link rel="stylesheet" href="/static/css/style.css">
-<script src="/static/js/comments.js" defer></script>
-
-<!-- Popover: erscheint beim Markieren von Text -->
-<div id="comment-popover" class="comment-popover" hidden>
-  <div class="popover-author-row">
-    <input id="popover-author" type="text" placeholder="Name (optional)" maxlength="60">
-  </div>
-  <textarea id="popover-text" placeholder="Kommentar zum markierten Text …" rows="3"></textarea>
-  <div class="popover-actions">
-    <button id="popover-cancel" class="btn-cancel">Abbrechen</button>
-    <button id="popover-save" class="btn-save" title="Strg+Enter">Speichern</button>
-  </div>
-</div>
-
-<!-- Thread: schwebende Kommentare zu einem Zitat -->
-<div id="comment-thread" class="comment-thread" hidden>
-  <div class="thread-header">
-    <span class="thread-label">Kommentare zu diesem Zitat</span>
-    <button id="thread-close" class="thread-close" aria-label="Schließen">✕</button>
-  </div>
-  <blockquote id="thread-quote" class="thread-quote"></blockquote>
-  <div id="thread-comments" class="thread-comments"></div>
-</div>
-'''
+COMMENT_WIDGET_HTML = '<script src="/static/js/comments.js" defer></script>\n'
+STYLE_LINK = '<link rel="stylesheet" href="/static/css/style.css">\n'
 
 # ---------------------------------------------------------------------------
 # Quiz results (persistent — stored outside the dev folder)
@@ -346,14 +314,14 @@ def _quiz_key(filename: str, quiz_id: str = "") -> str:
 
 def _save_result(filename: str, entry: dict, quiz_id: str = "") -> dict:
     key = _quiz_key(filename, quiz_id)
-    entries = _load_results(key)
     entry.setdefault("ts", time.strftime("%Y-%m-%dT%H:%M:%S"))
     entry.setdefault("id", uuid.uuid4().hex[:8])
     if quiz_id:
         entry.setdefault("quiz_id", quiz_id)
-    entries.append(entry)
-    _result_path(key).write_text(
-        json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    with store.lock:
+        entries = _load_results(key)
+        entries.append(entry)
+        atomic_write(_result_path(key), json.dumps(entries, ensure_ascii=False, indent=2))
     return entry
 
 
@@ -368,74 +336,158 @@ def _number(value):
 # Routes — Comments API
 # ---------------------------------------------------------------------------
 
+def _body() -> dict:
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(Response('{"error":"JSON object required"}', 400, mimetype="application/json"))
+    return data
+
+
+def _role(data: dict, default: str) -> str:
+    """Browsers always send an Origin on writes and can never act as the agent."""
+    if request.headers.get("Origin"):
+        return "user"
+    return data.get("role") if data.get("role") in ("user", "agent") else default
+
+
+def _report_name(value) -> str:
+    return os.path.basename(value.strip()) if isinstance(value, str) else ""
+
+
+def _wait_arg(limit: int) -> int:
+    return max(0, min(request.args.get("wait", 0, type=int), limit))
+
+
 @app.route("/api/comments", methods=["GET"])
 def api_comments_list():
-    """List comments for a report (or all)."""
+    """List comments for a report (or all). Optional ?status=open,needs_input"""
     filename = request.args.get("filename")
     if filename:
-        return jsonify(_load_comments(filename))
-    all_comments = []
-    for fp in COMMENTS_DIR.glob("*.json"):
-        try:
-            all_comments.extend(json.loads(fp.read_text(encoding="utf-8")))
-        except Exception:
-            pass
-    all_comments.sort(key=lambda c: c.get("created", ""), reverse=True)
-    return jsonify(all_comments[:200])
+        items = store.comments(_report_name(filename))
+    else:
+        items = sorted(store.all_comments(), key=lambda c: c.get("created", ""), reverse=True)[:200]
+    status = request.args.get("status")
+    if status:
+        items = [c for c in items if c["status"] in status.split(",")]
+    return jsonify(items)
 
 
 @app.route("/api/comments", methods=["POST"])
 def api_comments_add():
-    """Add a comment to a report."""
-    data = request.get_json() or {}
-    filename = (data.get("filename") or "").strip()
-    text = (data.get("text") or "").strip()
-    author = (data.get("author") or "Anonym").strip() or "Anonym"
-    if not filename or not text:
+    """Add one comment to a report."""
+    data = _body()
+    filename = _report_name(data.get("filename"))
+    if not filename or not isinstance(data.get("text"), str) or not data["text"].strip():
         return jsonify({"error": "filename and text required"}), 400
-    quote = (data.get("quote") or "").strip()
-    card_ref = data.get("card_ref")
-    excal_id = (data.get("excal_id") or "").strip() or None
-    entry = _add_comment(filename, author, text, quote, card_ref, excal_id)
-    return jsonify(entry), 201
+    return jsonify(store.add(filename, [data], data.get("author"), _role(data, "user"))[0]), 201
+
+
+@app.route("/api/comments/<int:cid>", methods=["PATCH"])
+def api_comments_update(cid):
+    """Change status, text or kind of a comment."""
+    data = _body()
+    status, text, kind = data.get("status"), data.get("text"), data.get("kind")
+    if status is not None and status not in STATUSES:
+        return jsonify({"error": f"status must be one of {', '.join(STATUSES)}"}), 400
+    if kind is not None and kind not in KINDS:
+        return jsonify({"error": f"kind must be one of {', '.join(KINDS)}"}), 400
+    if text is not None and (not isinstance(text, str) or not text.strip()):
+        return jsonify({"error": "text must be a non-empty string"}), 400
+    entry = store.update(cid, _role(data, "agent"), status, text, kind)
+    return jsonify(entry) if entry else (jsonify({"error": "not found"}), 404)
+
+
+@app.route("/api/comments/<int:cid>/replies", methods=["POST"])
+def api_comments_reply(cid):
+    """Answer in the thread. A user reply reopens it; an agent may set a status."""
+    data = _body()
+    if not isinstance(data.get("text"), str) or not data["text"].strip():
+        return jsonify({"error": "text required"}), 400
+    if data.get("status") is not None and data["status"] not in STATUSES:
+        return jsonify({"error": f"status must be one of {', '.join(STATUSES)}"}), 400
+    entry = store.reply(cid, data.get("author"), data["text"], _role(data, "agent"),
+                        data.get("status"))
+    return (jsonify(entry), 201) if entry else (jsonify({"error": "not found"}), 404)
 
 
 @app.route("/api/comments/<int:cid>", methods=["DELETE"])
 def api_comments_delete(cid):
-    """Delete a comment by id across all reports."""
-    deleted = False
-    for fp in COMMENTS_DIR.glob("*.json"):
-        try:
-            comments = json.loads(fp.read_text(encoding="utf-8"))
-            orig = len(comments)
-            comments = [c for c in comments if c.get("id") != cid]
-            if len(comments) < orig:
-                fp.write_text(json.dumps(comments, ensure_ascii=False), encoding="utf-8")
-                deleted = True
-        except Exception:
-            pass
-    return jsonify({"deleted": deleted})
+    """Delete a comment by id."""
+    return jsonify({"deleted": store.delete(cid)})
 
 
 @app.route("/api/comments/<int:cid>/resolve", methods=["POST"])
 def api_comments_resolve(cid):
-    """Mark a comment as resolved across all reports."""
-    resolved = False
-    for fp in COMMENTS_DIR.glob("*.json"):
-        try:
-            comments = json.loads(fp.read_text(encoding="utf-8"))
-            changed = False
-            for c in comments:
-                if c.get("id") == cid and not c.get("resolved"):
-                    c["resolved"] = True
-                    c["resolvedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-                    changed = True
-            if changed:
-                fp.write_text(json.dumps(comments, ensure_ascii=False), encoding="utf-8")
-                resolved = True
-        except Exception:
-            pass
-    return jsonify({"resolved": resolved})
+    """Mark a comment as done (same as PATCH status=done)."""
+    return jsonify({"resolved": store.update(cid, _role({}, "agent"), "done") is not None})
+
+
+# ---------------------------------------------------------------------------
+# Routes — Feedback loop (agent side) and live state (browser side)
+# ---------------------------------------------------------------------------
+
+@app.route("/api/feedback", methods=["POST"])
+def api_feedback_submit():
+    """Submit several comments at once; a waiting agent receives them together."""
+    data = _body()
+    filename, items = _report_name(data.get("filename")), data.get("comments")
+    if not filename or not isinstance(items, list) or not 0 < len(items) <= 200:
+        return jsonify({"error": "filename and 1-200 comments required"}), 400
+    if not all(isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()
+               for c in items):
+        return jsonify({"error": "every comment needs text"}), 400
+    return jsonify({"comments": store.add(filename, items, data.get("author"), "user")}), 201
+
+
+@app.route("/api/feedback", methods=["GET"])
+def api_feedback_wait():
+    """Open user feedback after ?after=<cursor>; ?wait=<1-55> holds the request."""
+    filename = _report_name(request.args.get("filename"))
+    if not (REPORTS_DIR / filename).is_file():
+        return jsonify({"error": "report not found"}), 404
+    return jsonify(store.wait_feedback(
+        filename, request.args.get("after", 0, type=int), _wait_arg(55),
+        lambda: _load_meta().get(filename, {}).get("approved")))
+
+
+@app.route("/api/reports/<filename>/state", methods=["GET"])
+def api_report_state(filename):
+    """Everything the comment sidebar shows; ?since=<token>&wait=<s> long-polls."""
+    safe = os.path.basename(filename)
+    token = store.wait_change(safe, request.args.get("since", ""), _wait_arg(25))
+    info = _load_meta().get(safe, {})
+    return jsonify({
+        "token": token, "comments": store.comments(safe),
+        "revision": info.get("revision", 1), "approved": info.get("approved"),
+        "agent_waiting": store.agent_waiting(safe),
+        "exists": (REPORTS_DIR / safe).is_file(),
+    })
+
+
+@app.route("/api/reports/<filename>/approve", methods=["POST"])
+def api_report_approve(filename):
+    """Approve the current revision. The next publish clears the approval."""
+    safe = os.path.basename(filename)
+    data = _body()
+    with store.lock:
+        if not (REPORTS_DIR / safe).is_file():
+            return jsonify({"error": "not found"}), 404
+        current = _load_meta().get(safe, {}).get("revision", 1)
+        if data.get("revision", current) != current:
+            return jsonify({"error": "a newer revision exists", "revision": current}), 409
+        approved = {"revision": current, "seq": store.next_seq(),
+                    "author": str(data.get("author") or "Anonym")[:60],
+                    "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        _update_meta(safe, approved=approved)
+        store.notify(safe)
+    return jsonify(approved)
+
+
+@app.route("/api/reports/<filename>/revisions", methods=["GET"])
+def api_report_revisions(filename):
+    safe = os.path.basename(filename)
+    return jsonify({"filename": safe, "current": _load_meta().get(safe, {}).get("revision", 1),
+                    "revisions": store.revisions(safe)})
 
 
 @app.route("/api/reports/<filename>", methods=["GET"])
@@ -446,7 +498,7 @@ def api_report_meta(filename):
     if not fp.exists():
         return jsonify({"error": "not found"}), 404
     st = fp.stat()
-    comments = _load_comments(safe)
+    comments = store.comments(safe)
     meta = _load_meta()
     m = meta.get(safe, {})
     return jsonify({
@@ -454,6 +506,8 @@ def api_report_meta(filename):
         "size": st.st_size,
         "modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(st.st_mtime)),
         "comments": len(comments),
+        "open_comments": sum(c["status"] != "done" for c in comments),
+        "revision": m.get("revision", 1),
         "comments_enabled": m.get("comments_enabled", True),
     })
 
@@ -493,10 +547,7 @@ def api_report_comments_toggle(filename):
         return jsonify({"error": "not found"}), 404
     data = request.get_json() or {}
     enabled = bool(data.get("enabled", True))
-    meta = _load_meta()
-    if safe in meta:
-        meta[safe]["comments_enabled"] = enabled
-        _save_meta(meta)
+    _update_meta(safe, comments_enabled=enabled)
     return jsonify({"filename": safe, "comments_enabled": enabled})
 
 
@@ -507,17 +558,13 @@ def api_report_delete(filename):
     fp = REPORTS_DIR / safe
     if not fp.exists():
         return jsonify({"error": "not found"}), 404
-    fp.unlink()
-    comment_fp = COMMENTS_DIR / _safe_name(safe)
-    if comment_fp.exists():
-        comment_fp.unlink()
-    excal_fp = REPORTS_DIR / (safe + ".excalidraw.json")
-    if excal_fp.exists():
-        excal_fp.unlink()
-    meta = _load_meta()
-    if safe in meta:
-        del meta[safe]
+    with store.lock:
+        fp.unlink()
+        _excalidraw_save_path(safe).unlink(missing_ok=True)
+        meta = _load_meta()
+        meta.pop(safe, None)
         _save_meta(meta)
+        store.drop(safe)
     log.info(f"Deleted report: {safe}")
     return jsonify({"deleted": safe})
 
@@ -548,8 +595,13 @@ def api_excalidraw_save(filename):
     data = request.get_json()
     if data is None:
         return jsonify({"error": "invalid payload"}), 400
-    fp = _excalidraw_save_path(filename)
-    fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    safe = os.path.basename(filename)
+    rev = request.args.get("rev", type=int)
+    with store.lock:
+        # Ein Tab mit alter Version darf eine neue nicht überdecken.
+        if rev is not None and rev != _load_meta().get(safe, {}).get("revision", 1):
+            return jsonify({"error": "a newer revision exists"}), 409
+        atomic_write(_excalidraw_save_path(safe), json.dumps(data, ensure_ascii=False))
     return jsonify({"saved": True, "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
 
 
@@ -570,6 +622,7 @@ def index():
             "title": m.get("title", f.stem),
             "format": m.get("format", _detect_format(f.read_text(encoding="utf-8"))),
             "comments_enabled": m.get("comments_enabled", True),
+            "open": sum(c["status"] != "done" for c in store.comments(f.name)),
             "size": stat.st_size,
             "modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
         })
@@ -582,6 +635,11 @@ def _fmt_badge(fmt: str) -> str:
     label = labels.get(fmt, fmt.upper())
     return f'<span class="card-fmt-badge fmt-{fmt}">{label}</span>'
 
+def tr(de: str, en: str) -> str:
+    """German or English, by the browser's language."""
+    return de if request.accept_languages.best_match(["de", "en"], "en") == "de" else en
+
+
 def _render_index(reports):
     """Render index page inline."""
     def esc(value):
@@ -589,39 +647,44 @@ def _render_index(reports):
 
     reports = [{**r, "title": esc(r["title"]), "filename": esc(r["filename"]),
                 "format": esc(r["format"])} for r in reports]
+    def badges(r):
+        muted = "" if r["comments_enabled"] else '<span class="card-comments-badge">🔇</span>'
+        count = f'<span class="card-open-badge">💬 {r["open"]}</span>' if r["open"] else ""
+        return muted + count
+
     cards = "".join(
         f'<div class="card" data-filename="{r["filename"]}" data-format="{r["format"]}" data-mtime="{r["modified"]}" data-title="{r["title"]}" data-comments="{"off" if not r.get("comments_enabled", True) else "on"}" tabindex="0">'
         f'<button class="card-actions" data-filename="{r["filename"]}" aria-label="Aktionen">⋮</button>'
-        f'<div class="card-head">{_fmt_badge(r["format"])}{"<span class=&quot;card-comments-badge&quot; title=&quot;Kommentare deaktiviert&quot;>🔇</span>" if not r.get("comments_enabled", True) else ""}</div>'
+        f'<div class="card-head">{_fmt_badge(r["format"])}{badges(r)}</div>'
         f'<span class="card-title-read" title="{r["filename"]}">{r["title"]}</span>'
         f'<span class="card-title-slug">{r["filename"]}</span>'
         f'<span class="card-meta"><span class="card-when" data-mtime="{r["modified"]}">{r["modified"][:16].replace("T", " ")}</span> · {r["size"] // 1024} KB</span>'
-        f'<span class="card-hint">Langer Klick (500ms) oder Rechtsklick für Aktionen</span>'
+        f'<span class="card-hint">{tr("Langer Klick (500ms) oder Rechtsklick für Aktionen", "Long press or right-click for actions")}</span>'
         f'</div>'
         for r in reports
-    ) or '<p class="empty">Noch keine Reports vorhanden.</p>'
+    ) or '<p class="empty">' + tr("Noch keine Reports vorhanden.", "No reports yet.") + '</p>'
     html = f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="{tr("de", "en")}" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report-Viewer</title>
 <link rel="stylesheet" href="/static/css/style.css">
-<script src="/static/js/dashboard.js?v=2" defer></script>
+<script src="/static/js/dashboard.js?v=3" defer></script>
 </head>
 <body>
 <header>
   <h1>📄 Report-Viewer</h1>
   <nav>
-    <a href="/" class="active">Übersicht</a>
-    <a href="/quiz-results">📊 Quiz-Ergebnisse</a>
+    <a href="/" class="active">{tr("Übersicht", "Reports")}</a>
+    <a href="/quiz-results">{tr("📊 Quiz-Ergebnisse", "📊 Quiz results")}</a>
   </nav>
 </header>
 <main>
   <section class="toolbar">
-    <input id="tb-search" type="search" placeholder="Suche (Titel / Filename) …" aria-label="Suche">
+    <input id="tb-search" type="search" placeholder="{tr("Suche (Titel / Filename) …", "Search (title / filename) …")}" aria-label="Suche">
     <select id="tb-filter" aria-label="Typ-Filter">
-      <option value="alle">Alle</option>
+      <option value="alle">{tr("Alle", "All")}</option>
       <option value="md">Report (MD)</option>
       <option value="html">HTML</option>
       <option value="excalidraw">Excalidraw</option>
@@ -630,29 +693,17 @@ def _render_index(reports):
       <option value="revealjs">Reveal.js</option>
     </select>
     <select id="tb-sort" aria-label="Sortierung">
-      <option value="neueste">Neueste zuerst</option>
+      <option value="neueste">{tr("Neueste zuerst", "Newest first")}</option>
       <option value="name">Name (A–Z)</option>
     </select>
-    <span class="toolbar-note">Tipps: ⋮-Button, Long-Press (500ms) oder Rechtsklick für Aktionen.</span>
-  </section>
-  <section id="comments-panel" class="comments-panel" hidden>
-    <div class="comments-header">
-      <h2 id="comments-title">Kommentare</h2>
-      <button id="comments-close" class="comments-close" aria-label="Schließen">✕</button>
-    </div>
-    <div id="comments-list" class="comments-list"></div>
-    <div class="comments-form">
-      <input id="comments-author" type="text" placeholder="Dein Name (optional)" maxlength="60">
-      <textarea id="comments-text" placeholder="Kommentar schreiben …" rows="2" required></textarea>
-      <button id="comments-send">Senden</button>
-    </div>
+    <span class="toolbar-note">{tr("Tipps: ⋮-Button, Long-Press (500ms) oder Rechtsklick für Aktionen.", "Tip: ⋮ button, long press or right-click for actions.")}</span>
   </section>
   <section class="reports-grid">
     {cards}
   </section>
 </main>
 <footer>
-  <small>Report-Viewer MCP · localhost:{PORT}</small>
+  <small>Report-Viewer {VERSION}</small>
 </footer>
 </body>
 </html>"""
@@ -662,9 +713,10 @@ def _render_index(reports):
 _ACTIVE_CONTENT = re.compile(r"<script|\son\w+\s*=|javascript:", re.IGNORECASE)
 
 
-def _report_vars(safe_name: str, nonce: str = "") -> str:
+def _report_vars(safe_name: str, nonce: str = "", revision=None) -> str:
     """Inline-Skripte mit Dateiname und Quiz-Parametern."""
     values = [("__REPORT_FILENAME__", safe_name),
+              ("__REPORT_REVISION__", revision),
               ("__QUIZ_MODE__", request.args.get("quiz_mode")),
               ("__QUIZ_ID__", request.args.get("quiz_id"))]
     attr = f' nonce="{nonce}"' if nonce else ""
@@ -705,12 +757,16 @@ def view_report(filename):
     widget = COMMENT_WIDGET_HTML if info.get("comments_enabled", True) else ""
     nonce = secrets.token_urlsafe(16)
     trusted = info.get("trusted_template", False)
+    script_vars = _report_vars(safe_name, nonce, info.get("revision", 1))
+    if trusted and info.get("format") == "md" and "/static/js/report.js" not in html:
+        # Vor 1.8 publizierte Reports: Formeln nachrüsten
+        widget += '<script src="/static/js/report.js" defer></script>\n'
 
     if trusted:
         # Nur die Skripte der Server-Templates tragen den Platzhalter.
         html = html.replace(f'<script nonce="{_NONCE_MARK}">', f'<script nonce="{nonce}">')
     if trusted or not _ACTIVE_CONTENT.search(html):
-        page = _before_body_end(html, widget + _report_vars(safe_name, nonce))
+        page = _before_body_end(html, (STYLE_LINK if widget else "") + widget + script_vars)
         cdn = f" {_EXCALIDRAW_CDN}" if trusted and info.get("format") == "excalidraw" else ""
         return _strict(Response(page, mimetype="text/html"), nonce, cdn)
 
@@ -727,7 +783,7 @@ def view_report(filename):
 <body>
 <iframe class="report-frame" sandbox="allow-scripts allow-modals" src="{_html.escape(src)}"></iframe>
 <script nonce="{nonce}">window.__FRAME_MODE__=true;</script>
-{widget}{_report_vars(safe_name, nonce)}</body>
+{widget}{script_vars}</body>
 </html>"""
     return _strict(Response(page, mimetype="text/html"), nonce)
 
@@ -739,21 +795,78 @@ def raw_report(filename):
     filepath = REPORTS_DIR / safe_name
     if not filepath.exists():
         abort(404)
-    html = _before_body_end(filepath.read_text(encoding="utf-8"), _report_vars(safe_name))
+    html = filepath.read_text(encoding="utf-8")
+    rev = request.args.get("rev", type=int)
+    if rev is not None:
+        html = store.revision_html(safe_name, rev)
+        if html is None:
+            abort(404)
+    html = _before_body_end(html, _report_vars(safe_name))
     resp = Response(html, mimetype="text/html")
     resp.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-modals"
     return resp
 
 
+@app.route("/diff/<filename>")
+def view_diff(filename):
+    """Source changes between two revisions (default: the last two)."""
+    safe = os.path.basename(filename)
+    info = _load_meta().get(safe, {})
+    revisions = store.revisions(safe)
+    if not revisions:
+        abort(404)
+    new = request.args.get("to", revisions[-1], type=int)
+    old = request.args.get("from", max((r for r in revisions if r < new), default=new), type=int)
+    if new not in revisions or old not in revisions:
+        abort(404)
+    texts = [store.revision_source(safe, r) for r in (old, new)]
+    if info.get("format") == "excalidraw":
+        try:
+            texts = [json.dumps(json.loads(t), indent=1, ensure_ascii=False) for t in texts]
+        except ValueError:
+            pass  # Fassung von vor 1.8 liegt nur als HTML vor
+    esc = _html.escape
+    tags = {"-": "del", "+": "ins"}
+    body = "".join(
+        '<div class="d-gap">⋯</div>' if kind == "…" else
+        f'<div class="d-row {tags.get(kind, "ctx")}"><span>{kind}</span><code>' + "".join(
+            f"<{tags[kind]}>{esc(t)}</{tags[kind]}>" if changed and kind in tags else esc(t)
+            for changed, t in parts) + "</code></div>"
+        for kind, parts in diff_lines(*texts)
+    ) or f'<p class="empty">{tr("Keine Unterschiede.", "No differences.")}</p>'
+
+    def options(selected):
+        return "".join(f'<option value="{r}"{" selected" if r == selected else ""}>v{r}</option>'
+                       for r in revisions)
+    title = esc(_html.unescape(info.get("title") or safe))
+    name = esc(safe)
+    page = f"""<!DOCTYPE html>
+<html lang="{tr("de", "en")}" data-theme="light">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} · Diff</title><link rel="stylesheet" href="/static/css/style.css"></head>
+<body class="report-body">
+<header><a href="/view/{name}">← Report</a><h1>{title}</h1></header>
+<main>
+<form class="d-form" method="get">
+<label>{tr("Von", "From")} <select name="from">{options(old)}</select></label>
+<label>{tr("bis", "to")} <select name="to">{options(new)}</select></label>
+<button>{tr("Vergleichen", "Compare")}</button>
+<a href="/raw/{name}?rev={old}">{tr("Alte Fassung öffnen", "Open old version")} (v{old})</a>
+</form>
+<div class="d-body">{body}</div>
+</main></body></html>"""
+    return _strict(Response(page, mimetype="text/html"), secrets.token_urlsafe(16))
+
+
 # ---------------------------------------------------------------------------
-# Routes — REST API (for MCP server)
+# Routes — REST API: publishing
 # ---------------------------------------------------------------------------
 
 @app.route("/api/publish", methods=["POST"])
 def api_publish():
     """Publish a report."""
-    data = request.get_json() or {}
-    title = _html.escape(data.get("title", "Unbenannt"))
+    data = _body()
+    title = _html.escape(str(data.get("title") or "Unbenannt"))
     fmt = data.get("format", "md")
     content = data.get("content")
     source_path = data.get("source_path")
@@ -763,11 +876,9 @@ def api_publish():
         filename = os.path.basename(str(existing_filename))
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html", filename):
             return jsonify({"error": "invalid filename (allowed: A-Z a-z 0-9 . _ - and .html)"}), 400
-        created = False
     else:
         slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or "report"
         filename = f"{slug}-{uuid.uuid4().hex[:8]}.html"
-        created = True
 
     filepath = REPORTS_DIR / filename
 
@@ -781,7 +892,7 @@ def api_publish():
                 raw = f.read()
         except Exception as e:
             return jsonify({"error": f"Cannot read source_path: {e}"}), 400
-    elif content is not None:
+    elif isinstance(content, str):
         raw = content
     else:
         return jsonify({"error": "Either 'content' or 'source_path' required"}), 400
@@ -798,31 +909,19 @@ def api_publish():
 <link rel="stylesheet" href="/static/lib/katex/katex.min.css">
 <script src="/static/lib/katex/katex.min.js"></script>
 <script src="/static/lib/mermaid/mermaid.min.js"></script>
+<script src="/static/js/report.js" defer></script>
 </head>
 <body class="report-body">
 <header>
-  <a href="/">← Übersicht</a>
+  <a href="/">← Reports</a>
   <h1>{title}</h1>
 </header>
 <main class="report-content">
 {body_html}
 </main>
 <footer>
-  <small>Report-Viewer MCP · {time.strftime("%Y-%m-%d %H:%M")}</small>
+  <small>Report-Viewer · {time.strftime("%Y-%m-%d %H:%M")}</small>
 </footer>
-<script nonce="{_NONCE_MARK}">
-  if (typeof renderMathInElement === 'function') {{
-    renderMathInElement(document.body, {{
-      delimiters: [
-        {{left: '$$', right: '$$', display: true}},
-        {{left: '\\(', right: '\\)', display: false}}
-      ]
-    }});
-  }}
-  if (typeof mermaid !== 'undefined') {{
-    mermaid.initialize({{ startOnLoad: true, theme: 'neutral', securityLevel: 'strict' }});
-  }}
-</script>
 </body>
 </html>"""
     elif fmt == "html":
@@ -841,15 +940,40 @@ def api_publish():
     else:
         return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw, revealjs"}), 400
 
-    filepath.write_text(html, encoding="utf-8")
-    meta = _load_meta()
-    meta[filename] = {"title": title, "format": fmt,
-                      "trusted_template": fmt in ("md", "excalidraw", "revealjs"),
-                      "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    _save_meta(meta)
+    resolve = data.get("resolve") or []
+    if not isinstance(resolve, list):
+        return jsonify({"error": "resolve must be a list of comment ids"}), 400
+    with store.lock:
+        info = _load_meta().get(filename, {})
+        created = not filepath.exists()
+        revision = 1 if created else info.get("revision", 1)
+        replaced_autosave = False
+        if not created:
+            previous = filepath.read_text(encoding="utf-8")
+            if revision not in store.revisions(filename):
+                store.save_revision(filename, revision, previous)  # Stand von vor 1.8
+            if store.revision_source(filename, revision) != raw or not store.keep:
+                revision += 1
+            autosave = _excalidraw_save_path(filename)
+            if autosave.exists():
+                # Sonst überdeckt der alte Autosave die neue Fassung
+                store.keep_autosave(filename, revision, autosave)
+                replaced_autosave = True
+        atomic_write(filepath, html)
+        store.save_revision(filename, revision, html, raw)
+        _update_meta(filename, title=title, format=fmt, revision=revision,
+                     trusted_template=fmt in ("md", "excalidraw", "revealjs"), approved=None,
+                     created=info.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S"))
+        resolved = store.resolve_many(filename, resolve)
+        store.notify(filename)
     url = f"{BASE_URL}/view/{filename}"
-    log.info(f"Published: {filename} ({len(html)} bytes, created={created})")
-    return jsonify({"filename": filename, "url": url, "created": created})
+    log.info(f"Published: {filename} r{revision} ({len(html)} bytes, created={created})")
+    result = {"filename": filename, "url": url, "created": created, "revision": revision}
+    if resolve:
+        result["resolved"] = resolved
+    if replaced_autosave:
+        result["autosave_replaced"] = True
+    return jsonify(result)
 
 
 @app.route("/api/reports", methods=["GET"])
@@ -876,7 +1000,7 @@ def api_health():
     return jsonify({
         "status": "ok",
         "reports": len(list(REPORTS_DIR.glob("*.html"))),
-        "version": "0.1.0",
+        "version": VERSION,
     })
 
 
@@ -910,7 +1034,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
     if not bundle_ok:
         log.error(
             "excalidraw-viewer.js missing from static/lib — run: "
-            "cd /config/clawd/build/excalidraw && npm run build"
+            "restore it from the skill repository"
         )
 
     return f"""<!DOCTYPE html>
@@ -934,7 +1058,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
 </head>
 <body class="report-body">
 <header>
-  <a href="/">← Übersicht</a>
+  <a href="/">← Reports</a>
   <h1>{title}</h1>
 </header>
 <div id="excalidraw-app">
@@ -1007,7 +1131,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
       if (saveTimer) clearTimeout(saveTimer);
       showStatus("…");
       saveTimer = setTimeout(function () {{
-        fetch("/api/reports/" + encodeURIComponent(window.__REPORT_FILENAME__ || "") + "/excalidraw", {{
+        fetch("/api/reports/" + encodeURIComponent(window.__REPORT_FILENAME__ || "") + "/excalidraw?rev=" + (window.__REPORT_REVISION__ || 1), {{
           method: "POST",
           headers: {{"Content-Type": "application/json"}},
           body: JSON.stringify(state)
@@ -1086,12 +1210,6 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
     if current:
         sections.append("\n".join(current))
 
-    # Render each section as markdown
-    body_html = render_markdown(markdown)
-    # Split by <hr> which render_markdown produces from ---
-    # Actually, let's just embed the markdown and use reveal's markdown plugin approach
-    # Simpler: embed as data-markdown in script tags
-
     slides_html = ""
     for i, sec in enumerate(sections):
         if not sec.strip():
@@ -1127,7 +1245,7 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 </head>
 <body class="report-body">
 <header>
-  <a href="/">← Übersicht</a>
+  <a href="/">← Reports</a>
   <h1>{title}</h1>
 </header>
 <div class="reveal">
@@ -1675,7 +1793,7 @@ def quiz_results_page():
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    log.info(f"Report-Viewer MCP starting on {HOST}:{PORT}")
+    log.info(f"Report-Viewer {VERSION} starting on {HOST}:{PORT}")
     log.info(f"Reports dir: {REPORTS_DIR}")
     log.info(f"Base URL: {BASE_URL}")
     if AUTH_OFF and HOST not in LOOPBACK:

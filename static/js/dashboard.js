@@ -2,7 +2,9 @@
 (function () {
   "use strict";
 
-  var API = "/api/comments";
+  var DE = document.documentElement.lang === "de";
+  function tr(de, en) { return DE ? de : en; }
+
   var ctx = null;
   var pressTimer = null;
   var longPressed = false;
@@ -14,10 +16,10 @@
     menu.className = "ctx-menu";
     menu.hidden = true;
     menu.innerHTML =
-      '<button data-act="view">📄 Ansehen</button>' +
-      '<button data-act="toggle-comments">💬 Kommentare</button>' +
-      '<button data-act="download">⬇️ Herunterladen</button>' +
-      '<button data-act="delete" class="danger">🗑️ Löschen</button>';
+      '<button data-act="view">📄 ' + tr("Ansehen", "View") + '</button>' +
+      '<button data-act="toggle-comments">💬 ' + tr("Kommentare an/aus", "Comments on/off") + '</button>' +
+      '<button data-act="download">⬇️ ' + tr("Herunterladen", "Download") + '</button>' +
+      '<button data-act="delete" class="danger">🗑️ ' + tr("Löschen", "Delete") + '</button>';
     document.body.appendChild(menu);
     return menu;
   }
@@ -53,7 +55,7 @@
         }).then(function () {
           location.replace("/");
         }).catch(function (err) {
-          alert("Fehler: " + err);
+          alert(tr("Fehler: ", "Error: ") + err);
         });
     } else if (act === "download") {
       var a = document.createElement("a");
@@ -63,7 +65,7 @@
       a.click();
       document.body.removeChild(a);
     } else if (act === "delete") {
-      if (!confirm('Report "' + filename + '" wirklich löschen?')) return;
+      if (!confirm(tr("Report wirklich löschen: ", "Delete report: ") + filename + "?")) return;
       fetch("/api/reports/" + encodeURIComponent(filename), { method: "DELETE" })
         .then(function () { location.reload(); });
     }
@@ -146,13 +148,13 @@
       var t = new Date(ts).getTime();
       if (isNaN(t)) return "";
       var s = Math.floor((Date.now() - t) / 1000);
-      if (s < 60) return "gerade eben";
+      if (s < 60) return tr("gerade eben", "just now");
       var m = Math.floor(s / 60);
-      if (m < 60) return "vor " + m + " Min.";
+      if (m < 60) return tr("vor " + m + " Min.", m + " min ago");
       var h = Math.floor(m / 60);
-      if (h < 24) return "vor " + h + " Std.";
+      if (h < 24) return tr("vor " + h + " Std.", h + " h ago");
       var d = Math.floor(h / 24);
-      return "vor " + d + " Tag" + (d > 1 ? "en" : "");
+      return tr("vor " + d + " Tag" + (d > 1 ? "en" : ""), d + " d ago");
     }
     function refreshTimes() {
       document.querySelectorAll(".card-when[data-mtime]").forEach(function (el) {
