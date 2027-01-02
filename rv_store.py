@@ -17,6 +17,7 @@ from pathlib import Path
 STATUSES = ("open", "in_progress", "needs_input", "done")
 KINDS = ("change", "question")
 MAX_TEXT = 10_000
+MAX_WAITING = 100  # open long-poll requests; each one holds a server thread
 AGENT_GRACE = 8  # seconds an agent still counts as waiting between two polls
 
 
@@ -50,6 +51,10 @@ def _text(value, limit=MAX_TEXT) -> str:
     return value.strip()[:limit] if isinstance(value, str) else ""
 
 
+class TooManyWaiting(Exception):
+    """All long-poll slots are taken."""
+
+
 class Store:
     def __init__(self, comments_dir: Path, revisions_dir: Path, keep_revisions: int = 20):
         self.comments_dir = comments_dir
@@ -61,6 +66,7 @@ class Store:
         self._versions = {}
         self._waiting = {}
         self._last_poll = {}
+        self._open = 0
         for d in (comments_dir, revisions_dir):
             d.mkdir(parents=True, exist_ok=True)
         # Ids and cursors share one strictly increasing millisecond counter.
@@ -215,6 +221,16 @@ class Store:
         return (self._waiting.get(filename, 0) > 0
                 or time.monotonic() - self._last_poll.get(filename, -1e9) < AGENT_GRACE)
 
+    def _sleep(self, seconds: float) -> None:
+        """Wait for a change; caller holds the lock."""
+        if self._open >= MAX_WAITING:
+            raise TooManyWaiting
+        self._open += 1
+        try:
+            self.changed.wait(seconds)
+        finally:
+            self._open -= 1
+
     def wait_feedback(self, filename: str, after: int, wait: float, get_info) -> dict:
         """User activity newer than `after`; blocks up to `wait` seconds."""
         deadline = time.monotonic() + wait
@@ -232,7 +248,7 @@ class Store:
                     left = deadline - time.monotonic()
                     if items or approved or left <= 0:
                         break
-                    self.changed.wait(left)
+                    self._sleep(left)
             finally:
                 if wait:
                     self._waiting[filename] -= 1
@@ -257,7 +273,7 @@ class Store:
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break
-                self.changed.wait(min(left, 2))  # presence expires without an event
+                self._sleep(min(left, 2))  # presence expires without an event
             return self._token(filename)
 
     # -- revisions ----------------------------------------------------------

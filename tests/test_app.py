@@ -200,6 +200,67 @@ class ViewerTest(unittest.TestCase):
         self.assertIn('spellcheck="true">\n\n&lt;/textarea', page)
         self.assertNotIn("<script>", self.c.post("/api/preview", json={"source": source}).json["html"])
 
+    def test_forwarded_requests_need_the_token(self):
+        viewer.TOKEN = "secret"
+        try:
+            self.assertEqual(self.c.get("/api/reports").status_code, 200)
+            proxied = {"X-Forwarded-For": "203.0.113.9"}
+            self.assertEqual(self.c.get("/api/reports", headers=proxied).status_code, 401)
+            self.assertEqual(self.c.get("/api/reports", environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code, 401)
+            proxied["Authorization"] = "Bearer secret"
+            self.assertEqual(self.c.get("/api/reports", headers=proxied).status_code, 200)
+        finally:
+            viewer.TOKEN = ""
+
+    def test_source_path_is_local_only(self):
+        body = {"title": "x", "format": "md", "source_path": str(viewer.BASE_DIR / "README.md")}
+        self.assertEqual(self.c.post("/api/publish", json=body).status_code, 200)
+        self.assertEqual(self.c.post("/api/publish", json=body, headers=BROWSER).status_code, 403)
+        self.assertEqual(self.c.post("/api/publish", json=body,
+                                     environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code, 403)
+        body["source_path"] = "/etc/passwd"
+        self.assertEqual(self.c.post("/api/publish", json=body).status_code, 400)
+
+    def test_internal_files_are_not_reports(self):
+        for name in ("_meta.json", "..", "r1.html.excalidraw.json", "a" * 300 + ".html"):
+            self.assertEqual(self.c.get(f"/view/{name}").status_code, 404, name)
+            self.assertEqual(self.c.get(f"/raw/{name}").status_code, 404, name)
+            self.assertEqual(self.c.delete(f"/api/reports/{name}").status_code, 404, name)
+        self.assertTrue(viewer.META_PATH.exists())
+        for name in ("ghost.html", "a" * 300, "../x.html"):
+            r = self.c.post("/api/comments", json={"filename": name, "text": "x"})
+            self.assertIn(r.status_code, (400, 404), name)
+        self.assertEqual(self.c.post("/api/reports/ghost.html/excalidraw", json=[]).status_code, 404)
+
+    def test_active_html_is_sandboxed(self):
+        for html in ("<script>1</script>", "<svg/onload=alert(1)>", "<iframe srcdoc='x'></iframe>",
+                     "<meta http-equiv=refresh content='0'>", "<a href='java&#115;cript:x'>x</a>",
+                     "<form action=/x>", "<base href=//evil>"):
+            self.publish(html, "html")
+            self.assertIn("sandbox=", self.c.get(f"/view/{self.f}").text, html)
+            self.assertIn("sandbox", self.c.get(f"/raw/{self.f}").headers["Content-Security-Policy"])
+        self.publish("<p>it&#39;s plain</p>", "html")
+        self.assertNotIn("sandbox=", self.c.get(f"/view/{self.f}").text)
+
+    def test_quiz_result_limits(self):
+        big = {"filename": "q", "answers": ["x" * 300_000]}
+        self.assertEqual(self.c.post("/api/quiz/result", json=big).status_code, 413)
+
+    def test_waiting_requests_are_limited(self):
+        viewer.store._open, before = 100, viewer.store._open
+        try:
+            self.assertEqual(self.c.get(f"/api/feedback?filename={self.f}&wait=5").status_code, 503)
+            self.assertEqual(self.c.get(f"/api/feedback?filename={self.f}").status_code, 200)
+        finally:
+            viewer.store._open = before
+
+    def test_token_is_not_logged_and_files_are_private(self):
+        record = viewer.logging.LogRecord("werkzeug", 20, "", 0, "GET %s", ("/?token=abc HTTP/1.1",), None)
+        viewer._RedactToken().filter(record)
+        self.assertEqual(record.getMessage(), "GET /?token=*** HTTP/1.1")
+        self.assertEqual((viewer.REPORTS_DIR / self.f).stat().st_mode & 0o077, 0)
+        self.assertEqual(self.c.get("/").headers["X-Frame-Options"], "SAMEORIGIN")
+
     def test_math(self):
         html = viewer.render_markdown(r"$a<b$ and $$\begin{x}1\\2\end{x}$$, costs $5 and $10, \$x, `echo $A $B`")
         self.assertEqual(html.count("data-tex="), 2)

@@ -9,3 +9,5 @@ results/
 *.log
 .env
 .openclaw/
+_meta.json
+.clawhub/

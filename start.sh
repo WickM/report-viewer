@@ -4,6 +4,7 @@
 # background and waits until it is healthy. Safe to call when it already runs.
 # Settings: REPORT_VIEWER_* variables, persisted in <data dir>/env
 set -e
+umask 077
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 DATA_DIR="${REPORT_VIEWER_DATA_DIR:-$HOME/.report_viewer}"
@@ -37,11 +38,11 @@ if [ -z "$PY" ]; then
   if command -v uv >/dev/null 2>&1; then
     uv venv "$DATA_DIR/venv"
     PY="$(find_python)"
-    uv pip install --python "$PY" flask flask-cors markdown-it-py
+    uv pip install --python "$PY" -r "$DIR/requirements.txt"
   else
     python3 -m venv "$DATA_DIR/venv"
     PY="$(find_python)"
-    "$PY" -m pip install --quiet flask flask-cors markdown-it-py
+    "$PY" -m pip install --quiet -r "$DIR/requirements.txt"
   fi
 fi
 

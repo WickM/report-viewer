@@ -5,6 +5,15 @@
 - The comment count on the dashboard is a link that opens the report with its comments.
 - The sidebar opens by itself on wide screens when the agent has asked something.
 - Agents can set `status` when they add a comment; `SKILL.md` explains how agents comment themselves.
+- Security review (see `SECURITY.md`):
+  - Requests through a reverse proxy no longer skip the token.
+  - The token no longer appears in the log.
+  - `source_path` only works for local callers.
+  - Report URLs can no longer reach or delete internal files such as the metadata.
+  - Limits for quiz results from the sandbox and for waiting requests.
+  - Stricter sandbox detection, clickjacking protection, private file permissions, pinned Python packages.
+  - KaTeX updated.
+- Comments and drawings are only accepted for existing reports.
 - Fixed: a link such as "← Reports" inside a quiz or other scripted report opened the next page inside the sandbox, where comments could not load.
 - Fixed: fonts for formulas were missing.
 

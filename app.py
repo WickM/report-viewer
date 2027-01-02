@@ -19,7 +19,7 @@ from flask_cors import CORS
 from markdown_it import MarkdownIt
 import html as _html
 
-from rv_store import KINDS, STATUSES, Store, atomic_write, diff_lines, read_json
+from rv_store import KINDS, STATUSES, Store, TooManyWaiting, atomic_write, diff_lines, read_json
 
 VERSION = "1.8.2"
 
@@ -45,7 +45,10 @@ REPORTS_DIR = DATA_DIR / "reports"
 STATIC_DIR = BASE_DIR / "static"
 TEMPLATES_DIR = BASE_DIR / "templates"
 
+# Reports and comments are private to the user who runs the viewer.
+os.umask(0o077)
 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+DATA_DIR.chmod(0o700)
 
 HOST = os.environ.get("REPORT_VIEWER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("REPORT_VIEWER_PORT", "8765"))
@@ -144,6 +147,15 @@ logging.basicConfig(
 )
 log = logging.getLogger("report-viewer")
 
+
+class _RedactToken(logging.Filter):
+    def filter(self, record):
+        record.msg, record.args = re.sub(r"(token=)[^&\s\"]+", r"\1***", record.getMessage()), ()
+        return True
+
+
+logging.getLogger("werkzeug").addFilter(_RedactToken())
+
 # ---------------------------------------------------------------------------
 # Markdown parser (markdown-it-py + Mermaid + KaTeX)
 # ---------------------------------------------------------------------------
@@ -236,6 +248,24 @@ ALLOWED_HOSTS = LOOPBACK | {urlsplit(BASE_URL).hostname} | {
 }
 
 
+_FILENAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html")
+
+
+@app.url_value_preprocessor
+def _check_filename(endpoint, values):
+    """Only reports are addressable, never metadata or other files next to them."""
+    if values and "filename" in values and endpoint not in ("static", "serve_lib", "view_quiz"):
+        if not _FILENAME.fullmatch(values["filename"]):
+            abort(404)
+
+
+def _is_local() -> bool:
+    """A direct call from this machine. Behind a reverse proxy every request comes
+    from loopback, so forwarded requests never count as local."""
+    return request.remote_addr in ("127.0.0.1", "::1") and not any(
+        h in request.headers for h in ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded", "Via"))
+
+
 @app.before_request
 def _guard():
     # Host check against DNS rebinding
@@ -253,7 +283,7 @@ def _guard():
                     and request.headers.get("Origin") == "null")
     if not TOKEN or request.method == "OPTIONS" or request.path == "/api/health" \
             or request.path.startswith("/static/") or sandbox_quiz \
-            or request.remote_addr in ("127.0.0.1", "::1"):
+            or _is_local():
         return None
     auth = request.headers.get("Authorization", "")
     supplied = auth[7:] if auth.startswith("Bearer ") else request.cookies.get("rv_token", "")
@@ -267,10 +297,16 @@ def _guard():
     return jsonify({"error": "token required"}), 401
 
 
+@app.errorhandler(TooManyWaiting)
+def _too_many(_):
+    return jsonify({"error": "too many waiting requests"}), 503
+
+
 @app.after_request
 def _headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")  # no clickjacking
     return resp
 
 # ---------------------------------------------------------------------------
@@ -314,7 +350,9 @@ def _save_result(filename: str, entry: dict, quiz_id: str = "") -> dict:
     if quiz_id:
         entry.setdefault("quiz_id", quiz_id)
     with store.lock:
-        entries = _load_results(key)
+        if not _result_path(key).exists() and len(list(RESULTS_DIR.glob("*.json"))) >= 1000:
+            abort(507)
+        entries = _load_results(key)[-499:]
         entries.append(entry)
         atomic_write(_result_path(key), json.dumps(entries, ensure_ascii=False, indent=2))
     return entry
@@ -346,7 +384,12 @@ def _role(data: dict, default: str) -> str:
 
 
 def _report_name(value) -> str:
-    return os.path.basename(value.strip()) if isinstance(value, str) else ""
+    """The name if it is a valid report filename, else an empty string."""
+    return value.strip() if isinstance(value, str) and _FILENAME.fullmatch(value.strip()) else ""
+
+
+def _exists(filename: str) -> bool:
+    return bool(filename) and (REPORTS_DIR / filename).is_file()
 
 
 def _wait_arg(limit: int) -> int:
@@ -374,6 +417,8 @@ def api_comments_add():
     filename = _report_name(data.get("filename"))
     if not filename or not isinstance(data.get("text"), str) or not data["text"].strip():
         return jsonify({"error": "filename and text required"}), 400
+    if not _exists(filename):
+        return jsonify({"error": "report not found"}), 404
     role, status = _role(data, "user"), data.get("status")
     if status is not None and (role != "agent" or status not in STATUSES):
         return jsonify({"error": f"status is for agents, one of {', '.join(STATUSES)}"}), 400
@@ -434,6 +479,8 @@ def api_feedback_submit():
     if not all(isinstance(c, dict) and isinstance(c.get("text"), str) and c["text"].strip()
                for c in items):
         return jsonify({"error": "every comment needs text"}), 400
+    if not _exists(filename):
+        return jsonify({"error": "report not found"}), 404
     return jsonify({"comments": store.add(filename, items, data.get("author"), "user")}), 201
 
 
@@ -441,7 +488,7 @@ def api_feedback_submit():
 def api_feedback_wait():
     """Open user feedback after ?after=<cursor>; ?wait=<1-55> holds the request."""
     filename = _report_name(request.args.get("filename"))
-    if not (REPORTS_DIR / filename).is_file():
+    if not _exists(filename):
         return jsonify({"error": "report not found"}), 404
     return jsonify(store.wait_feedback(
         filename, request.args.get("after", 0, type=int), _wait_arg(55),
@@ -595,6 +642,8 @@ def api_excalidraw_save(filename):
     if data is None:
         return jsonify({"error": "invalid payload"}), 400
     safe = os.path.basename(filename)
+    if not _exists(safe):
+        return jsonify({"error": "not found"}), 404
     rev = request.args.get("rev", type=int)
     with store.lock:
         # A tab showing an old version must not cover the new one.
@@ -706,7 +755,12 @@ def _render_index(reports):
     return html
 
 
-_ACTIVE_CONTENT = re.compile(r"<script|\son\w+\s*=|javascript:", re.IGNORECASE)
+# Anything that could run code or load other pages goes into the sandbox. The CSP is
+# the second barrier for what this pattern misses.
+_ACTIVE_CONTENT = re.compile(
+    r"<(script|iframe|frame|object|embed|base|form)\b|srcdoc|http-equiv|[\s/\"']on\w+\s*=|javascript\s*:"
+    r"|(href|src|action)\s*=\s*[\"']?[^\"'>]{0,200}&(#|colon|tab|newline)",
+    re.IGNORECASE)
 
 
 def _report_vars(safe_name: str, nonce: str = "", revision=None) -> str:
@@ -1006,8 +1060,8 @@ def api_report_edit(filename):
 def api_preview():
     """Render Markdown without storing it."""
     source = _body().get("source")
-    if not isinstance(source, str):
-        return jsonify({"error": "source required"}), 400
+    if not isinstance(source, str) or len(source) > 2_000_000:
+        return jsonify({"error": "source required (up to 2 MB)"}), 400
     return jsonify({"html": render_markdown(source)})
 
 
@@ -1076,7 +1130,7 @@ def api_publish():
 
     if existing_filename:
         filename = os.path.basename(str(existing_filename))
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html", filename):
+        if not _FILENAME.fullmatch(filename):
             return jsonify({"error": "invalid filename (allowed: A-Z a-z 0-9 . _ - and .html)"}), 400
     else:
         slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or "report"
@@ -1085,6 +1139,8 @@ def api_publish():
     filepath = REPORTS_DIR / filename
 
     if source_path:
+        if not _is_local() or request.headers.get("Origin"):
+            return jsonify({"error": "source_path only works for local callers; send content instead"}), 403
         # Path traversal protection
         try:
             resolved = Path(source_path).resolve()
@@ -1430,7 +1486,9 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 
 @app.route("/api/quiz/result", methods=["POST"])
 def api_quiz_result():
-    """Store a quiz or flashcard result."""
+    """Store a quiz or flashcard result. Reachable from the sandbox, hence the limits."""
+    if (request.content_length or 0) > 256 * 1024:
+        return jsonify({"error": "result too large"}), 413
     data = request.get_json() or {}
     filename = (data.get("filename") or "").strip()
     if not filename:

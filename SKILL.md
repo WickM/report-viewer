@@ -180,8 +180,13 @@ Put them in `~/.report_viewer/env`, then restart the viewer.
 - Loopback only by default. HTTP is not encrypted.
 - With `REPORT_VIEWER_AUTH=off` every device on the network can read, change and delete reports and write comments that
   an agent treats as requests. Only use it on networks you trust.
+- Calls from this machine need no token, so every local user and process can use the API. Requests that come through a
+  reverse proxy do need it.
+- `source_path` only works for calls from this machine.
 - Unknown `Host` headers and cross-origin writes are rejected. Browser requests can never post as the agent.
-- Raw HTML in Markdown is escaped. Scripted HTML runs in a sandboxed iframe without access to the API.
+- Raw HTML in Markdown is escaped. Scripted HTML runs in a sandboxed iframe without access to the API. It can still
+  load from and send to the internet, so do not publish untrusted HTML together with confidential content.
+- Review, accepted risks and how to report a problem: `SECURITY.md`.
 - Old versions stay on disk until they are pruned or the report is deleted.
 - All libraries are bundled. Exception: the Excalidraw bundle loads parts from
   `unpkg.com/@excalidraw/excalidraw@0.17.6/dist/`, only on Excalidraw pages. Its optional library publish dialog is not
