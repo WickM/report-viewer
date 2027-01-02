@@ -21,7 +21,7 @@ import html as _html
 
 from rv_store import KINDS, STATUSES, Store, atomic_write, diff_lines, read_json
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 
 
 def _script_safe(value):

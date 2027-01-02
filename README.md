@@ -5,7 +5,7 @@ Browser-viewable reports (Markdown with Mermaid/KaTeX, HTML dashboards, Excalidr
 ## Quick Start
 
 ```bash
-./start.sh
+bash start.sh
 # → http://localhost:8765
 ```
 
@@ -19,7 +19,25 @@ Needs Python 3.9+ and bash. `SKILL.md` describes the workflow for agents, includ
 ### 2. Feedback loop
 Readers mark text, or click an image or diagram, and collect comments in a sidebar. **Send** hands them over as one batch. The agent waits with `scripts/wait-feedback.sh <filename>`, answers in threads, sets a status and publishes a new version. The page shows all of this live. **Approve** ends the loop.
 
-Plain REST cannot wake an agent that has ended its turn. The sidebar therefore shows whether an agent is waiting, and comments stay stored until it asks.
+#### How the agent is woken
+
+```
+Agent                     wait-feedback.sh            Viewer                 Browser
+  | start in background ------> |                        |                      |
+  | end turn (no tokens used)   | GET /api/feedback ---> |                      |
+  |                             |   (held open <= 50 s,  | -- agent waiting --> |
+  |                             |    then asked again)   |                      |
+  |                             |                        | <------ Send ------- |
+  |                             | <----- feedback ------ |                      |
+  | <-- process exits: new turn |                        |                      |
+  | reply, status, new version ------------------------> | ---- live update --> |
+  | start the script again with the new cursor           |                      |
+```
+
+- The viewer never contacts the agent. The agent platform starts a new turn because a background process has ended. OpenClaw does this; no webhook or configuration is needed.
+- The `cursor` is a bookmark: the next wait only returns newer feedback.
+- Platforms without this feature can run the script in the foreground, or ask after the user has written in the chat.
+- The wait ends after a time limit (default one hour) or when the platform restarts. Comments stay stored, and the sidebar shows whether an agent is waiting.
 
 **Edit** opens Markdown and Reveal.js reports in an editor with live preview. Saving creates a new version. The agent cannot overwrite such an edit by accident: publishing then requires `base_revision`.
 

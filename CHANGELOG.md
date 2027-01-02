@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1
+
+- Fixed: `scripts/wait-feedback.sh` was not executable. The docs now call both scripts through `bash`, because some installers drop the executable bit.
+- Approving a report with open comments asks for confirmation.
+- `SKILL.md` and `README.md` explain in detail how a waiting agent is woken.
+
 ## 1.8.0
 
 ### Added

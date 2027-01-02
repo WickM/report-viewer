@@ -23,7 +23,8 @@
     del: "Delete", reply: "Reply", replyPh: "Reply …", sendReply: "Send reply",
     resolve: "Done", reopen: "Reopen", send1: "Send 1 comment to agent",
     sendN: "Send {n} comments to agent", approve: "Approve",
-    approved: "Version {n} approved", empty: "No comments yet.",
+    approved: "Version {n} approved", stillOpen1: "1 comment is still open.",
+    stillOpenN: "{n} comments are still open.", approveAnyway: "Approve anyway", empty: "No comments yet.",
     emptyHint: "Select text, or click an image or diagram.",
     emptyFrame: "This report runs isolated. Comment on it as a whole.",
     waiting: "Agent is waiting for your feedback", working: "Agent is working on it",
@@ -419,6 +420,16 @@
     });
   }
 
+  function approve() {
+    var n = visible().filter(function (c) { return c.status !== "done"; }).length;
+    function send() {
+      act(api("POST", "/api/reports/" + encodeURIComponent(FILE) + "/approve",
+        { revision: PAGE_REV, author: author() }));
+    }
+    if (n) toast(n === 1 ? t("stillOpen1") : t("stillOpenN", { n: n }), t("approveAnyway"), send);
+    else send();
+  }
+
   var toastTimer;
   function toast(text, label, action) {
     clearTimeout(toastTimer);
@@ -579,10 +590,7 @@
       kids.push(h("span", { className: "approved" }, "✓ " + t("approved", { n: state.approved.revision })));
     } else if (state.revision === PAGE_REV) {
       kids.push(h("button", {
-        type: "button", className: "secondary", onclick: function () {
-          act(api("POST", "/api/reports/" + encodeURIComponent(FILE) + "/approve",
-            { revision: PAGE_REV, author: author() }));
-        }
+        type: "button", className: "secondary", onclick: approve
       }, "✓ " + t("approve")));
     }
     ui.footer.replaceChildren.apply(ui.footer, kids);

@@ -12,8 +12,8 @@ const call = async (method, url, body) => {
   return r.json();
 };
 const publish = (filename, content, format = "md", extra) => call("POST", "/api/publish", { title: "Demo", filename, content, format, ...extra });
-const wait = (file, cursor = 0, max = 15) => new Promise((ok) => execFile("bash",
-  [root + "/scripts/wait-feedback.sh", file, String(cursor), String(max)], { env }, (err, out) => ok({ code: err ? err.code : 0, data: out && JSON.parse(out) })));
+const wait = (file, cursor = 0, max = 15) => new Promise((ok) => execFile(root + "/scripts/wait-feedback.sh",
+  [file, String(cursor), String(max)], { env }, (err, out) => ok({ code: err ? err.code : 0, data: out && JSON.parse(out) })));
 const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Quartal. Formel $x^2$ hier.\n\nGleicher Satz.\n\nMitte.\n\nGleicher Satz.\n\n```mermaid\ngraph TD; A-->B\n```\n";
 
 (async () => {
@@ -137,6 +137,17 @@ const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Q
       await p.getByText("Open · 1").waitFor();
       await p.getByText("Let your agent know").waitFor();
       await shot(p, "5-sandbox");
+    });
+    await test("approval with an open comment asks first", async () => {
+      const p = await open("s.html");
+      await p.locator(".toggle").click();
+      await p.getByText("Open · 1").waitFor();
+      await p.getByRole("button", { name: "Approve" }).click();
+      await p.getByText("1 comment is still open.").waitFor();
+      await shot(p, "13-approve");
+      assert.equal((await call("GET", "/api/reports/s.html/state")).approved, null);
+      await p.getByText("Approve anyway").click();
+      await p.getByText("Version 1 approved").waitFor();
     });
     await test("reveal: typing does not change slides", async () => {
       await publish("v.html", "Eins\n\n---\n\nZwei Wort\n\n---\n\nDrei", "revealjs");
