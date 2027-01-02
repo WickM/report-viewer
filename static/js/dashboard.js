@@ -1,9 +1,7 @@
-/* Report-Viewer — Dashboard: Klick öffnet, Long-Press (500ms) öffnet Kontextmenü */
+/* Report-Viewer dashboard: click opens a report, long press or right-click opens its menu */
 (function () {
   "use strict";
 
-  var DE = document.documentElement.lang === "de";
-  function tr(de, en) { return DE ? de : en; }
 
   var ctx = null;
   var pressTimer = null;
@@ -16,10 +14,11 @@
     menu.className = "ctx-menu";
     menu.hidden = true;
     menu.innerHTML =
-      '<button data-act="view">📄 ' + tr("Ansehen", "View") + '</button>' +
-      '<button data-act="toggle-comments">💬 ' + tr("Kommentare an/aus", "Comments on/off") + '</button>' +
-      '<button data-act="download">⬇️ ' + tr("Herunterladen", "Download") + '</button>' +
-      '<button data-act="delete" class="danger">🗑️ ' + tr("Löschen", "Delete") + '</button>';
+      '<button data-act="view">📄 View</button>' +
+      '<button data-act="edit">✎ Edit</button>' +
+      '<button data-act="toggle-comments">💬 Comments on/off</button>' +
+      '<button data-act="download">⬇️ Download</button>' +
+      '<button data-act="delete" class="danger">🗑️ Delete</button>';
     document.body.appendChild(menu);
     return menu;
   }
@@ -27,6 +26,8 @@
   function showContext(x, y, filename) {
     if (!ctx) ctx = buildContext();
     ctx.dataset.filename = filename;
+    var card = document.querySelector('.card[data-filename="' + CSS.escape(filename) + '"]');
+    ctx.querySelector('[data-act="edit"]').hidden = !card || card.dataset.editable !== "1";
     ctx.hidden = false;
     var w = ctx.offsetWidth, h = ctx.offsetHeight;
     ctx.style.left = Math.min(x, window.innerWidth - w - 8) + "px";
@@ -41,6 +42,8 @@
     hideContext();
     if (act === "view") {
       window.location.href = "/view/" + encodeURIComponent(filename);
+    } else if (act === "edit") {
+      window.location.href = "/edit/" + encodeURIComponent(filename);
     } else if (act === "toggle-comments") {
       fetch("/api/reports/" + encodeURIComponent(filename))
         .then(function (r) { return r.json(); })
@@ -55,7 +58,7 @@
         }).then(function () {
           location.replace("/");
         }).catch(function (err) {
-          alert(tr("Fehler: ", "Error: ") + err);
+          alert("Error: " + err);
         });
     } else if (act === "download") {
       var a = document.createElement("a");
@@ -65,14 +68,14 @@
       a.click();
       document.body.removeChild(a);
     } else if (act === "delete") {
-      if (!confirm(tr("Report wirklich löschen: ", "Delete report: ") + filename + "?")) return;
+      if (!confirm("Delete report: " + filename + "?")) return;
       fetch("/api/reports/" + encodeURIComponent(filename), { method: "DELETE" })
         .then(function () { location.reload(); });
     }
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    /* Kontext-Menü aufbauen */
+    /* Context menu */
     ctx = buildContext();
     ctx.addEventListener("click", function (e) {
       var btn = e.target.closest("button[data-act]");
@@ -80,26 +83,26 @@
       onContextAction(btn.dataset.act, ctx.dataset.filename);
     });
 
-    /* Karten verdrahten */
+    /* Cards */
     document.querySelectorAll(".card[data-filename]").forEach(function (card) {
       var filename = card.dataset.filename;
 
-      /* Einfacher Klick → Bericht öffnen */
+      /* Click opens the report */
       card.addEventListener("click", function (e) {
-        /* Ignoriere Klick auf Kontextmenü */
+        /* Not from the menu */
         if (e.target.closest("#ctx-menu")) return;
-        /* Ignoriere wenn Long-Press gerade ausgelöst hat */
+        /* Ignore the click that ends a long press */
         if (longPressed) { longPressed = false; return; }
         window.location.href = "/view/" + encodeURIComponent(filename);
       });
 
-      /* Rechtsklick → Kontextmenü */
+      /* Right-click */
       card.addEventListener("contextmenu", function (e) {
         e.preventDefault();
         showContext(e.clientX, e.clientY, filename);
       });
 
-      /* Long-Press (Maus, 500ms) → Kontextmenü */
+      /* Long press, mouse */
       card.addEventListener("mousedown", function (e) {
         if (e.button !== 0) return;
         if (e.target.closest("#ctx-menu")) return;
@@ -112,7 +115,7 @@
       card.addEventListener("mouseup", function () { clearTimeout(pressTimer); });
       card.addEventListener("mouseleave", function () { clearTimeout(pressTimer); });
 
-      /* Long-Press (Touch, 500ms) → Kontextmenü */
+      /* Long press, touch */
       card.addEventListener("touchstart", function (e) {
         if (e.touches.length !== 1) return;
         var t = e.touches[0];
@@ -134,7 +137,7 @@
       }, { passive: true });
       card.addEventListener("touchcancel", function () { clearTimeout(pressTimer); });
 
-      /* Sichtbarer ⋮-Button → Kontextmenü (entdeckbar, ohne Geste) */
+      /* ⋮ button */
       var actBtn = card.querySelector(".card-actions");
       if (actBtn) actBtn.addEventListener("click", function (e) {
         e.stopPropagation();
@@ -143,18 +146,18 @@
       });
     });
 
-    /* Rel. Zeitstempel ("vor 2 Min.") — einmal + alle 60s */
+    /* Relative times, refreshed every minute */
     function relTime(ts) {
       var t = new Date(ts).getTime();
       if (isNaN(t)) return "";
       var s = Math.floor((Date.now() - t) / 1000);
-      if (s < 60) return tr("gerade eben", "just now");
+      if (s < 60) return "just now";
       var m = Math.floor(s / 60);
-      if (m < 60) return tr("vor " + m + " Min.", m + " min ago");
+      if (m < 60) return m + " min ago";
       var h = Math.floor(m / 60);
-      if (h < 24) return tr("vor " + h + " Std.", h + " h ago");
+      if (h < 24) return h + " h ago";
       var d = Math.floor(h / 24);
-      return tr("vor " + d + " Tag" + (d > 1 ? "en" : ""), d + " d ago");
+      return d + " d ago";
     }
     function refreshTimes() {
       document.querySelectorAll(".card-when[data-mtime]").forEach(function (el) {
@@ -165,7 +168,7 @@
     refreshTimes();
     setInterval(refreshTimes, 60000);
 
-    /* Suche / Filter / Sortierung */
+    /* Search, filter, sort */
     var grid = document.querySelector(".reports-grid");
     var searchEl = document.getElementById("tb-search");
     var filterEl = document.getElementById("tb-filter");
@@ -193,7 +196,7 @@
     if (sortEl) sortEl.addEventListener("change", applyToolbar);
     applyToolbar();
 
-    /* Schließen bei Klick außerhalb */
+    /* Click outside closes the menu */
     document.addEventListener("click", function (e) {
       if (ctx && !ctx.hidden && !ctx.contains(e.target)) hideContext();
     });

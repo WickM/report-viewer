@@ -112,12 +112,12 @@ main {
 .fmt-flashcard { background: #8f3d7a; }
 .fmt-revealjs { background: #5b7a9d; }
 
-/* Kommentare-deaktiviert Badge */
+/* Comments disabled */
 .card-comments-badge {
     font-size: 0.75rem; margin-left: 6px; cursor: default;
 }
 
-/* ⋮-Button (auf Hover/Fokus sichtbar) */
+/* ⋮ button, visible on hover and focus */
 .card-actions {
     position: absolute; top: 8px; left: 8px;
     background: transparent; border: none; color: var(--text-muted);
@@ -127,7 +127,7 @@ main {
 .card:hover .card-actions, .card:focus .card-actions, .card-actions:focus { opacity: 1; }
 .card-actions:hover { background: var(--bg-hover); color: var(--text); }
 
-/* Toolbar (Suche / Filter / Sortierung) */
+/* Toolbar */
 .toolbar {
     display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center;
     margin-bottom: 1.2rem;
@@ -140,7 +140,7 @@ main {
 }
 .toolbar-note { color: var(--text-muted); font-size: 0.78rem; flex: 1 1 100%; opacity: 0.6; }
 
-/* Aktiver Nav-Link */
+/* Active nav link */
 header nav a.active { color: var(--accent); font-weight: 600; }
 header nav a.active { text-decoration: underline; text-underline-offset: 4px; }
 
@@ -260,7 +260,7 @@ form button:hover { background: var(--accent-hover); }
     main { padding: 1rem; }
     .report-content { padding: 1rem; }
 }
-/* ── Card-Hinweis + Kontext-Menü + Kommentar-Widget ─────────────────── */
+/* ── Card hint and context menu ─────────────────── */
 
 .card { cursor: pointer; position: relative; }
 .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -287,7 +287,7 @@ form button:hover { background: var(--accent-hover); }
     flex-direction: column;
     gap: 2px;
 }
-.ctx-menu[hidden] { display: none; }
+.ctx-menu[hidden], .ctx-menu button[hidden] { display: none; }
 .ctx-menu button {
     background: none;
     border: none;
@@ -321,3 +321,5 @@ form button:hover { background: var(--accent-hover); }
 .d-row.del del { background: rgba(185, 28, 28, 0.25); }
 .d-row.ins ins { background: rgba(21, 128, 61, 0.25); }
 .d-gap { color: var(--text-muted); text-align: center; }
+
+.rv-edit { color: var(--accent); white-space: nowrap; }

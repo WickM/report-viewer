@@ -3,7 +3,8 @@
 ## 1.8.0
 
 ### Added
-- Comment sidebar: drafts sent as one batch, threads, status, change/question, approval, undo, comments on the whole report, phone layout, German and English.
+- Comment sidebar: drafts sent as one batch, threads, status, change/question, approval, undo, comments on the whole report, phone layout.
+- Edit mode for Markdown and Reveal.js reports: live preview, local draft, conflict check. `publish` refuses to overwrite such edits unless `base_revision` is sent.
 - `GET /api/feedback` long-polls for new feedback; `scripts/wait-feedback.sh` wraps it for any agent.
 - Live updates in the browser, and a display of whether an agent is waiting.
 - Versions per report (`REPORT_VIEWER_REVISIONS`) with `/diff/<filename>`.
@@ -17,45 +18,32 @@
 - Republishing no longer re-enables disabled comments, and an old Excalidraw autosave no longer hides the new version.
 - Formulas in Markdown render. `$` in code and prices is left alone.
 - The dashboard no longer changes the format of Reveal.js reports.
+- Quiz template: several accepted answers (`;` separated) are recognised.
 - `start.sh` respects `REPORT_VIEWER_PORT` and does not start a second server.
 
 ### Changed
 - `created` in the publish response is `true` for the first publish even if `filename` was given.
-- Log file moved to `~/.report_viewer/rv.log`. `SKILL.md` is in English.
+- Log file moved to `~/.report_viewer/rv.log`. All pages, templates and docs are in English.
 
 ## 1.5.3
 
-- Fix: Kommentare/Quiz-Parameter waren durch HTML-Escaping in `<script>` kaputt.
-- Security: Script-Injection über Markdown, Excalidraw-JSON und Dateinamen geschlossen.
-- Security: CSP, Sandbox für skriptende HTML-Reports, Host-/Origin-Check, Token-Pflicht außerhalb von loopback (abschaltbar mit `REPORT_VIEWER_AUTH=off`).
-- Validierung für `filename`, Excalidraw-JSON und Quiz-Ergebnisse.
+- Fix: comments and quiz parameters were broken by HTML escaping inside `<script>`.
+- Security: script injection through Markdown, Excalidraw JSON and filenames closed.
+- Security: CSP, sandbox for scripted HTML reports, host and origin checks, token required beyond loopback (`REPORT_VIEWER_AUTH=off` disables it).
+- Validation of `filename`, Excalidraw JSON and quiz results.
 
 ## [1.5.2] — 2026-12-19
 
-### Changed
-- SKILL.md: Alle Funktionen dokumentiert (Quiz/Flashcard-Ergebnis-Speicherung, Reveal.js, vendored Libraries, Sicherheits-Notes)
-- `allowed-tools` Frontmatter ergänzt (Bash, Read, Write, Edit, Grep, Glob)
-- Lizenz auf MIT-0 umgestellt
+- `SKILL.md` documents all features; `allowed-tools` added. License changed to MIT-0.
 
 ## [1.5.1] — 2026-12-19
 
-### Fixed
-- XSS: `quiz_mode`/`quiz_id` Query-Parameter in `<script>`-Tags HTML-escaped (`_script_safe`)
-- XSS: `avg_rating` in Flashcard-Ergebnis-Ausgabe HTML-escaped
-
-### Changed
-- SKILL.md: Reveal.js als unterstütztes Format deklariert (war fälschlich als "ausgeschlossen" markiert)
-- `REPORT_VIEWER_HOST` Default `127.0.0.1` (loopback only); `REPORT_VIEWER_HOST=0.0.0.0` für LAN-Zugriff konfigurierbar
+- Fix: XSS through `quiz_mode`, `quiz_id` and `avg_rating`.
+- Reveal.js declared as a supported format. Default host `127.0.0.1`.
 
 ## [1.5.0] — 2026-12-19
 
-### Fixed (Security)
-- `serve_lib`: `send_from_directory` statt `send_file` — Path-Traversal-Schutz für statische Libs
-- `source_path`: auf `REPORT_VIEWER_ROOT` beschränkt (Default: Skill-Verzeichnis) — verhindert willkürliche Datei-Lesezugriffe via `/api/publish`
-- CORS auf `http://127.0.0.1:8765` / `http://localhost:8765` beschränkt (vorher: alle Origins)
-- `REPORT_VIEWER_HOST` Default auf `127.0.0.1` geändert (vorher: `0.0.0.0`)
-- `title` im Publish-Workflow HTML-escaped (`_html.escape`) — XSS-Schutz in veröffentlichten Reports
-- `get_json(force=True)` → `get_json()` — keine erzwungenen JSON-Parses mehr
+- Security: path traversal protection for static files and `source_path`, CORS limited to localhost, default host `127.0.0.1`, report titles escaped.
 
 ## [1.4.0] — 2026-12-19
 

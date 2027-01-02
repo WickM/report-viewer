@@ -25,10 +25,10 @@ VERSION = "1.8.0"
 
 
 def _script_safe(value):
-    """Wert als JS-Literal in ein <script>-Tag einbetten.
+    """Embed a value as a JS literal inside a <script> tag.
 
-    Kein HTML-Escaping: Entities werden in <script> nicht dekodiert. Stattdessen
-    <, > und & als JS-Unicode-Escapes, damit </script> nicht ausbrechen kann.
+    Entities are not decoded there, so <, > and & become JS unicode escapes;
+    </script> cannot break out.
     """
     return (json.dumps(value).replace("<", "\\u003c")
             .replace(">", "\\u003e").replace("&", "\\u0026"))
@@ -51,8 +51,7 @@ HOST = os.environ.get("REPORT_VIEWER_HOST", "127.0.0.1")
 PORT = int(os.environ.get("REPORT_VIEWER_PORT", "8765"))
 BASE_URL = os.environ.get("REPORT_VIEWER_BASE_URL", f"http://localhost:{PORT}")
 
-# source_path erlaubtes Root-Verzeichnis: nur Dateien innerhalb des Skill-Ordners
-# oder explizit konfigurierter REPORT_VIEWER_ROOT dürfen gelesen werden.
+# source_path may only read files below this directory.
 SOURCE_ROOT = Path(os.environ.get("REPORT_VIEWER_ROOT", str(BASE_DIR))).resolve()
 
 # ---------------------------------------------------------------------------
@@ -62,16 +61,14 @@ SOURCE_ROOT = Path(os.environ.get("REPORT_VIEWER_ROOT", str(BASE_DIR))).resolve(
 store = Store(DATA_DIR / "comments", DATA_DIR / "revisions",
               int(os.environ.get("REPORT_VIEWER_REVISIONS", "20")))
 
-# Quiz-Ergebnisse: persistent, außerhalb des Entwicklungsordners.
-# Default ~/.local/share/report-viewer/results, überschreibbar via REPORT_VIEWER_RESULTS_DIR.
+# Quiz results live outside the code directory.
 RESULTS_DIR = Path(os.environ.get(
     "REPORT_VIEWER_RESULTS_DIR",
     str(Path.home() / ".local" / "share" / "report-viewer" / "results"),
 ))
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-# Report-Metadaten (lesbarer Titel + Format) pro Filename — Sidecar, da der
-# publizierte Report ein gefrorenes HTML ist und den Titel sonst nur im <title> trägt.
+# Title, format, revision etc. per report; the published file itself is plain HTML.
 META_PATH = REPORTS_DIR / "_meta.json"
 
 def _load_meta() -> dict:
@@ -88,7 +85,7 @@ def _update_meta(filename: str, **values) -> None:
         _save_meta(meta)
 
 def _detect_format(html: str) -> str:
-    """Format aus dem gepublizierten HTML raten (nur für Backfill)."""
+    """Guess the format of a report that has no metadata."""
     if "excalidraw-app" in html:
         return "excalidraw"
     if "var QUESTIONS" in html or "quiz-card" in html:
@@ -97,13 +94,13 @@ def _detect_format(html: str) -> str:
         return "flashcard"
     if "reveal.js" in html.lower() and "reveal-viewport" in html:
         return "revealjs"
-    # MD-Reports tragen die KaTeX/Mermaid-Libs + report-content-Wrapping.
+    # Markdown reports load KaTeX and wrap the body in report-content.
     if "katex" in html.lower() and "report-content" in html:
         return "md"
     return "html"
 
 def _backfill_meta() -> dict:
-    """Meta für Reports ohne Eintrag nachtragen: Titel aus <title>, Format erkannt."""
+    """Add metadata for reports that have none."""
     with store.lock:
         return _backfill_meta_locked()
 
@@ -112,9 +109,9 @@ def _backfill_meta_locked() -> dict:
     changed = False
     for f in REPORTS_DIR.glob("*.html"):
         if meta.get(f.name, {}).get("trusted_template"):
-            continue  # Format ist vom Publish her bekannt
+            continue  # known since publish
         if f.name in meta and "title" in meta[f.name]:
-            # Format neu bestimmen, falls sich die Erkennung geändert hat (Titel behalten)
+            # Detection may have improved; keep the title
             try:
                 new_fmt = _detect_format(f.read_text(encoding="utf-8"))
             except Exception:
@@ -208,7 +205,7 @@ app = Flask(__name__, static_folder=str(STATIC_DIR), template_folder=str(TEMPLAT
 app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
 
 _LOCAL_ORIGINS = [f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"]
-# "null" = sandboxed Reports; nur zum Speichern von Quiz-Ergebnissen.
+# "null" = sandboxed reports; only for saving quiz results.
 CORS(app, resources={
     r"/api/quiz/result": {"origins": _LOCAL_ORIGINS + ["null"], "methods": ["POST"]},
     r"/api/(?!quiz/result$).*": {"origins": _LOCAL_ORIGINS},
@@ -219,7 +216,7 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 
 def _file_token() -> str:
-    """Token aus ~/.report_viewer/token lesen, beim ersten Mal erzeugen (0600)."""
+    """Read the token from the data directory; create it on first use (0600)."""
     path = DATA_DIR / "token"
     if not path.exists():
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -228,7 +225,7 @@ def _file_token() -> str:
     return path.read_text().strip()
 
 
-# Token ist Standard außerhalb von loopback; REPORT_VIEWER_AUTH=off schaltet ihn ab.
+# Required beyond loopback unless REPORT_VIEWER_AUTH=off.
 AUTH_OFF = os.environ.get("REPORT_VIEWER_AUTH", "").strip().lower() == "off"
 if AUTH_OFF:
     TOKEN = ""
@@ -241,17 +238,17 @@ ALLOWED_HOSTS = LOOPBACK | {urlsplit(BASE_URL).hostname} | {
 
 @app.before_request
 def _guard():
-    # Host-Check gegen DNS-Rebinding
+    # Host check against DNS rebinding
     if urlsplit("//" + request.host).hostname not in ALLOWED_HOSTS:
         return jsonify({"error": "host not allowed (REPORT_VIEWER_ALLOWED_HOSTS)"}), 403
-    # Schreibzugriffe nur same-origin (Browser) oder ohne Origin (curl/Agent)
+    # Writes: same origin (browser) or no Origin at all (curl, agents)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("Origin")
         if origin and urlsplit(origin).netloc != request.host:
             if not (origin == "null" and request.path == "/api/quiz/result"):
                 return jsonify({"error": "cross-origin request rejected"}), 403
-    # Ohne Token: lokale Aufrufe (Agent), Health, Static und Quiz-Ergebnisse aus
-    # der Sandbox (kann keinen Cookie senden; nur Schreiben validierter Werte).
+    # No token needed: local calls, health, static files, and quiz results from
+    # the sandbox (it cannot send cookies and only writes validated values).
     sandbox_quiz = (request.method == "POST" and request.path == "/api/quiz/result"
                     and request.headers.get("Origin") == "null")
     if not TOKEN or request.method == "OPTIONS" or request.path == "/api/health" \
@@ -303,9 +300,7 @@ def _load_results(filename: str) -> list:
         return []
 
 def _quiz_key(filename: str, quiz_id: str = "") -> str:
-    """Speicher-Key: quiz_id (versioniert) oder fallback filename.
-    WICHTIG: quiz_id wird NICHT nochmal mit 'quiz-' präfixiert — der Client
-    übergibt die volle ID (z.B. 'quiz-llm-governance-eu-ai-act-v2')."""
+    """Storage key: the full quiz_id as sent by the client, else the filename."""
     qid = (quiz_id or "").strip()
     if qid:
         safe = re.sub(r'[^a-zA-Z0-9._-]+', '_', qid)[:120] or "unknown"
@@ -326,7 +321,7 @@ def _save_result(filename: str, entry: dict, quiz_id: str = "") -> dict:
 
 
 def _number(value):
-    """Endliche, nicht-negative Zahl oder None."""
+    """A finite, non-negative number or None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value if 0 <= value < 1e9 else None
@@ -447,7 +442,7 @@ def api_feedback_wait():
         return jsonify({"error": "report not found"}), 404
     return jsonify(store.wait_feedback(
         filename, request.args.get("after", 0, type=int), _wait_arg(55),
-        lambda: _load_meta().get(filename, {}).get("approved")))
+        lambda: _load_meta().get(filename, {})))
 
 
 @app.route("/api/reports/<filename>/state", methods=["GET"])
@@ -459,6 +454,7 @@ def api_report_state(filename):
     return jsonify({
         "token": token, "comments": store.comments(safe),
         "revision": info.get("revision", 1), "approved": info.get("approved"),
+        "edited": info.get("edited"),
         "agent_waiting": store.agent_waiting(safe),
         "exists": (REPORTS_DIR / safe).is_file(),
     })
@@ -476,7 +472,7 @@ def api_report_approve(filename):
         if data.get("revision", current) != current:
             return jsonify({"error": "a newer revision exists", "revision": current}), 409
         approved = {"revision": current, "seq": store.next_seq(),
-                    "author": str(data.get("author") or "Anonym")[:60],
+                    "author": str(data.get("author") or "Anonymous")[:60],
                     "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
         _update_meta(safe, approved=approved)
         store.notify(safe)
@@ -598,7 +594,7 @@ def api_excalidraw_save(filename):
     safe = os.path.basename(filename)
     rev = request.args.get("rev", type=int)
     with store.lock:
-        # Ein Tab mit alter Version darf eine neue nicht überdecken.
+        # A tab showing an old version must not cover the new one.
         if rev is not None and rev != _load_meta().get(safe, {}).get("revision", 1):
             return jsonify({"error": "a newer revision exists"}), 409
         atomic_write(_excalidraw_save_path(safe), json.dumps(data, ensure_ascii=False))
@@ -623,6 +619,7 @@ def index():
             "format": m.get("format", _detect_format(f.read_text(encoding="utf-8"))),
             "comments_enabled": m.get("comments_enabled", True),
             "open": sum(c["status"] != "done" for c in store.comments(f.name)),
+            "editable": _editable_source(f.name) is not None,
             "size": stat.st_size,
             "modified": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
         })
@@ -634,11 +631,6 @@ def _fmt_badge(fmt: str) -> str:
               "flashcard": "FLASHCARD", "revealjs": "REVEAL"}
     label = labels.get(fmt, fmt.upper())
     return f'<span class="card-fmt-badge fmt-{fmt}">{label}</span>'
-
-def tr(de: str, en: str) -> str:
-    """German or English, by the browser's language."""
-    return de if request.accept_languages.best_match(["de", "en"], "en") == "de" else en
-
 
 def _render_index(reports):
     """Render index page inline."""
@@ -653,38 +645,38 @@ def _render_index(reports):
         return muted + count
 
     cards = "".join(
-        f'<div class="card" data-filename="{r["filename"]}" data-format="{r["format"]}" data-mtime="{r["modified"]}" data-title="{r["title"]}" data-comments="{"off" if not r.get("comments_enabled", True) else "on"}" tabindex="0">'
-        f'<button class="card-actions" data-filename="{r["filename"]}" aria-label="Aktionen">⋮</button>'
+        f'<div class="card" data-filename="{r["filename"]}" data-format="{r["format"]}" data-mtime="{r["modified"]}" data-title="{r["title"]}" data-comments="{"off" if not r.get("comments_enabled", True) else "on"}" data-editable="{int(r["editable"])}" tabindex="0">'
+        f'<button class="card-actions" data-filename="{r["filename"]}" aria-label="Actions">⋮</button>'
         f'<div class="card-head">{_fmt_badge(r["format"])}{badges(r)}</div>'
         f'<span class="card-title-read" title="{r["filename"]}">{r["title"]}</span>'
         f'<span class="card-title-slug">{r["filename"]}</span>'
         f'<span class="card-meta"><span class="card-when" data-mtime="{r["modified"]}">{r["modified"][:16].replace("T", " ")}</span> · {r["size"] // 1024} KB</span>'
-        f'<span class="card-hint">{tr("Langer Klick (500ms) oder Rechtsklick für Aktionen", "Long press or right-click for actions")}</span>'
+        f'<span class="card-hint">Long press or right-click for actions</span>'
         f'</div>'
         for r in reports
-    ) or '<p class="empty">' + tr("Noch keine Reports vorhanden.", "No reports yet.") + '</p>'
+    ) or '<p class="empty">' + "No reports yet." + '</p>'
     html = f"""<!DOCTYPE html>
-<html lang="{tr("de", "en")}" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report-Viewer</title>
 <link rel="stylesheet" href="/static/css/style.css">
-<script src="/static/js/dashboard.js?v=3" defer></script>
+<script src="/static/js/dashboard.js?v=4" defer></script>
 </head>
 <body>
 <header>
   <h1>📄 Report-Viewer</h1>
   <nav>
-    <a href="/" class="active">{tr("Übersicht", "Reports")}</a>
-    <a href="/quiz-results">{tr("📊 Quiz-Ergebnisse", "📊 Quiz results")}</a>
+    <a href="/" class="active">Reports</a>
+    <a href="/quiz-results">📊 Quiz results</a>
   </nav>
 </header>
 <main>
   <section class="toolbar">
-    <input id="tb-search" type="search" placeholder="{tr("Suche (Titel / Filename) …", "Search (title / filename) …")}" aria-label="Suche">
-    <select id="tb-filter" aria-label="Typ-Filter">
-      <option value="alle">{tr("Alle", "All")}</option>
+    <input id="tb-search" type="search" placeholder="Search (title / filename) …" aria-label="Search">
+    <select id="tb-filter" aria-label="Type">
+      <option value="alle">All</option>
       <option value="md">Report (MD)</option>
       <option value="html">HTML</option>
       <option value="excalidraw">Excalidraw</option>
@@ -692,11 +684,11 @@ def _render_index(reports):
       <option value="flashcard">Flashcard</option>
       <option value="revealjs">Reveal.js</option>
     </select>
-    <select id="tb-sort" aria-label="Sortierung">
-      <option value="neueste">{tr("Neueste zuerst", "Newest first")}</option>
+    <select id="tb-sort" aria-label="Sort">
+      <option value="neueste">Newest first</option>
       <option value="name">Name (A–Z)</option>
     </select>
-    <span class="toolbar-note">{tr("Tipps: ⋮-Button, Long-Press (500ms) oder Rechtsklick für Aktionen.", "Tip: ⋮ button, long press or right-click for actions.")}</span>
+    <span class="toolbar-note">Tip: ⋮ button, long press or right-click for actions.</span>
   </section>
   <section class="reports-grid">
     {cards}
@@ -714,7 +706,7 @@ _ACTIVE_CONTENT = re.compile(r"<script|\son\w+\s*=|javascript:", re.IGNORECASE)
 
 
 def _report_vars(safe_name: str, nonce: str = "", revision=None) -> str:
-    """Inline-Skripte mit Dateiname und Quiz-Parametern."""
+    """Inline scripts with the filename and quiz parameters."""
     values = [("__REPORT_FILENAME__", safe_name),
               ("__REPORT_REVISION__", revision),
               ("__QUIZ_MODE__", request.args.get("quiz_mode")),
@@ -729,7 +721,7 @@ def _before_body_end(html: str, inject: str) -> str:
     return head + inject + sep + tail if sep else html + inject
 
 
-# Das Excalidraw-Bundle lädt Chunks von genau diesem Pfad nach.
+# The Excalidraw bundle loads further chunks from exactly this path.
 _EXCALIDRAW_CDN = "https://unpkg.com/@excalidraw/excalidraw@0.17.6/dist/"
 
 
@@ -744,9 +736,9 @@ def _strict(resp: Response, nonce: str, extra: str = "") -> Response:
 def view_report(filename):
     """Serve a report with comment widget.
 
-    Vom Server erzeugte (md/excalidraw/revealjs) und skriptfreie Reports laufen
-    direkt, mit CSP-Nonce. Alles mit eigenen Skripten läuft in einem sandboxed
-    iframe ohne Zugriff auf API und Kommentare.
+    Reports built by the server (md/excalidraw/revealjs) and reports without
+    scripts are served directly with a CSP nonce. Anything with its own scripts
+    runs in a sandboxed iframe without access to the API or the comments.
     """
     safe_name = os.path.basename(filename)
     filepath = REPORTS_DIR / safe_name
@@ -759,12 +751,15 @@ def view_report(filename):
     trusted = info.get("trusted_template", False)
     script_vars = _report_vars(safe_name, nonce, info.get("revision", 1))
     if trusted and info.get("format") == "md" and "/static/js/report.js" not in html:
-        # Vor 1.8 publizierte Reports: Formeln nachrüsten
+        # Published before 1.8: add formula rendering
         widget += '<script src="/static/js/report.js" defer></script>\n'
 
     if trusted:
-        # Nur die Skripte der Server-Templates tragen den Platzhalter.
+        # Only scripts from the server templates carry the placeholder.
         html = html.replace(f'<script nonce="{_NONCE_MARK}">', f'<script nonce="{nonce}">')
+        if _editable_source(safe_name) is not None:
+            link = f'<a class="rv-edit" href="/edit/{_html.escape(safe_name)}">✎ Edit</a>'
+            html = html.replace("</h1>\n</header>", f"</h1>\n  {link}\n</header>", 1)
     if trusted or not _ACTIVE_CONTENT.search(html):
         page = _before_body_end(html, (STYLE_LINK if widget else "") + widget + script_vars)
         cdn = f" {_EXCALIDRAW_CDN}" if trusted and info.get("format") == "excalidraw" else ""
@@ -774,7 +769,7 @@ def view_report(filename):
     src = url_for("raw_report", filename=safe_name) + ("?" + query if query else "")
     title = info.get("title") or safe_name
     page = f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="en" data-theme="light">
 <head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_html.escape(_html.unescape(title))}</title>
@@ -790,7 +785,7 @@ def view_report(filename):
 
 @app.route("/raw/<filename>")
 def raw_report(filename):
-    """Report-HTML in einer Sandbox (eigene, leere Origin), auch bei Direktaufruf."""
+    """Report HTML in a sandbox (opaque origin), even when opened directly."""
     safe_name = os.path.basename(filename)
     filepath = REPORTS_DIR / safe_name
     if not filepath.exists():
@@ -824,7 +819,7 @@ def view_diff(filename):
         try:
             texts = [json.dumps(json.loads(t), indent=1, ensure_ascii=False) for t in texts]
         except ValueError:
-            pass  # Fassung von vor 1.8 liegt nur als HTML vor
+            pass  # versions from before 1.8 exist as HTML only
     esc = _html.escape
     tags = {"-": "del", "+": "ins"}
     body = "".join(
@@ -833,7 +828,7 @@ def view_diff(filename):
             f"<{tags[kind]}>{esc(t)}</{tags[kind]}>" if changed and kind in tags else esc(t)
             for changed, t in parts) + "</code></div>"
         for kind, parts in diff_lines(*texts)
-    ) or f'<p class="empty">{tr("Keine Unterschiede.", "No differences.")}</p>'
+    ) or f'<p class="empty">No differences.</p>'
 
     def options(selected):
         return "".join(f'<option value="{r}"{" selected" if r == selected else ""}>v{r}</option>'
@@ -841,17 +836,17 @@ def view_diff(filename):
     title = esc(_html.unescape(info.get("title") or safe))
     name = esc(safe)
     page = f"""<!DOCTYPE html>
-<html lang="{tr("de", "en")}" data-theme="light">
+<html lang="en" data-theme="light">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Diff</title><link rel="stylesheet" href="/static/css/style.css"></head>
 <body class="report-body">
 <header><a href="/view/{name}">← Report</a><h1>{title}</h1></header>
 <main>
 <form class="d-form" method="get">
-<label>{tr("Von", "From")} <select name="from">{options(old)}</select></label>
-<label>{tr("bis", "to")} <select name="to">{options(new)}</select></label>
-<button>{tr("Vergleichen", "Compare")}</button>
-<a href="/raw/{name}?rev={old}">{tr("Alte Fassung öffnen", "Open old version")} (v{old})</a>
+<label>From <select name="from">{options(old)}</select></label>
+<label>to <select name="to">{options(new)}</select></label>
+<button>Compare</button>
+<a href="/raw/{name}?rev={old}">Open old version (v{old})</a>
 </form>
 <div class="d-body">{body}</div>
 </main></body></html>"""
@@ -862,45 +857,16 @@ def view_diff(filename):
 # Routes — REST API: publishing
 # ---------------------------------------------------------------------------
 
-@app.route("/api/publish", methods=["POST"])
-def api_publish():
-    """Publish a report."""
-    data = _body()
-    title = _html.escape(str(data.get("title") or "Unbenannt"))
-    fmt = data.get("format", "md")
-    content = data.get("content")
-    source_path = data.get("source_path")
-    existing_filename = data.get("filename")
+FORMATS = ("md", "html", "excalidraw", "revealjs", "flashcard")
+EDITABLE = ("md", "revealjs")
 
-    if existing_filename:
-        filename = os.path.basename(str(existing_filename))
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html", filename):
-            return jsonify({"error": "invalid filename (allowed: A-Z a-z 0-9 . _ - and .html)"}), 400
-    else:
-        slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or "report"
-        filename = f"{slug}-{uuid.uuid4().hex[:8]}.html"
 
-    filepath = REPORTS_DIR / filename
-
-    if source_path:
-        # source_path auf SOURCE_ROOT beschränken (Path-Traversal-Schutz)
-        try:
-            resolved = Path(source_path).resolve()
-            if not str(resolved).startswith(str(SOURCE_ROOT) + "/") and resolved != SOURCE_ROOT:
-                return jsonify({"error": f"source_path outside allowed root: {SOURCE_ROOT}"}), 400
-            with open(resolved, "r", encoding="utf-8") as f:
-                raw = f.read()
-        except Exception as e:
-            return jsonify({"error": f"Cannot read source_path: {e}"}), 400
-    elif isinstance(content, str):
-        raw = content
-    else:
-        return jsonify({"error": "Either 'content' or 'source_path' required"}), 400
-
+def _build_html(title: str, fmt: str, raw: str) -> str:
+    """Turn a source into the published page; title is already escaped."""
     if fmt == "md":
         body_html = render_markdown(raw)
         html = f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -927,45 +893,206 @@ def api_publish():
     elif fmt == "html":
         html = raw
     elif fmt == "flashcard":
-        # Flashcard-Deck als fertiges HTML (Template) — wie "html" durchreichen,
-        # aber Format "flashcard" für das Badge speichern.
+        # A filled template: plain HTML, the format only sets the badge
         html = raw
     elif fmt == "excalidraw":
-        try:
-            html = _wrap_excalidraw(title, raw)
-        except ValueError as e:
-            return jsonify({"error": str(e)}), 400
+        html = _wrap_excalidraw(title, raw)
     elif fmt == "revealjs":
         html = _wrap_revealjs(title, raw)
     else:
-        return jsonify({"error": f"Unknown format: {fmt}. Supported: md, html, excalidraw, revealjs"}), 400
+        raise ValueError(f"Unknown format: {fmt}. Supported: {', '.join(FORMATS)}")
+    return html
+
+
+def _store_version(filename: str, title: str, fmt: str, raw: str, html: str, edited_by=None):
+    """Write a report and its new revision. Caller holds store.lock."""
+    filepath = REPORTS_DIR / filename
+    info = _load_meta().get(filename, {})
+    created = not filepath.exists()
+    revision = 1 if created else info.get("revision", 1)
+    replaced_autosave = False
+    if not created:
+        if revision not in store.revisions(filename):  # published before 1.8
+            store.save_revision(filename, revision, filepath.read_text(encoding="utf-8"))
+        if store.revision_source(filename, revision) != raw:
+            revision += 1
+        autosave = _excalidraw_save_path(filename)
+        if autosave.exists():
+            # Otherwise the old autosave would cover the new version
+            store.keep_autosave(filename, revision, autosave)
+            replaced_autosave = True
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    atomic_write(filepath, html)
+    store.save_revision(filename, revision, html, raw)
+    _update_meta(filename, title=title, format=fmt, revision=revision, approved=None,
+                 trusted_template=fmt in ("md", "excalidraw", "revealjs"),
+                 edited={"revision": revision, "author": edited_by, "created": now} if edited_by else None,
+                 created=info.get("created") or now)
+    store.notify(filename)
+    return created, revision, replaced_autosave
+
+
+def _editable_source(filename: str):
+    """Markdown source of the current version, or None if it cannot be edited."""
+    info = _load_meta().get(filename, {})
+    if info.get("format") not in EDITABLE or not (REPORTS_DIR / filename).is_file():
+        return None
+    return store.source(filename, info.get("revision", 1))
+
+
+@app.route("/api/reports/<filename>/source", methods=["GET"])
+def api_report_source(filename):
+    """Source of the current version, including edits made in the browser."""
+    safe = os.path.basename(filename)
+    with store.lock:
+        info = _load_meta().get(safe, {})
+        source = store.source(safe, info.get("revision", 1))
+    if source is None or not (REPORTS_DIR / safe).is_file():
+        return jsonify({"error": "no source stored for this report"}), 404
+    return jsonify({"filename": safe, "format": info.get("format"), "source": source,
+                    "revision": info.get("revision", 1), "edited": info.get("edited")})
+
+
+@app.route("/api/reports/<filename>/source", methods=["PUT"])
+def api_report_edit(filename):
+    """Save an edit from the browser as a new revision."""
+    safe = os.path.basename(filename)
+    data = _body()
+    source = data.get("source")
+    if not isinstance(source, str) or not source.strip():
+        return jsonify({"error": "source must be non-empty text"}), 400
+    with store.lock:
+        current = _editable_source(safe)
+        if current is None:
+            return jsonify({"error": "this report cannot be edited"}), 404
+        info = _load_meta()[safe]
+        if data.get("base_revision") != info["revision"]:
+            return jsonify({"error": "a newer version exists", "revision": info["revision"]}), 409
+        revision = info["revision"]
+        if source != current:
+            _, revision, _ = _store_version(
+                safe, info["title"], info["format"], source,
+                _build_html(info["title"], info["format"], source),
+                edited_by=str(data.get("author") or "Anonymous")[:60])
+    return jsonify({"filename": safe, "revision": revision})
+
+
+@app.route("/api/preview", methods=["POST"])
+def api_preview():
+    """Render Markdown without storing it."""
+    source = _body().get("source")
+    if not isinstance(source, str):
+        return jsonify({"error": "source required"}), 400
+    return jsonify({"html": render_markdown(source)})
+
+
+@app.route("/edit/<filename>")
+def edit_report(filename):
+    """Markdown editor with live preview."""
+    safe = os.path.basename(filename)
+    with store.lock:
+        source = _editable_source(safe)
+        info = _load_meta().get(safe, {})
+    if source is None:
+        abort(404)
+    nonce = secrets.token_urlsafe(16)
+    title = _html.escape(_html.unescape(info["title"]))
+    # The browser drops one newline right after <textarea>
+    page = f"""<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit: {title}</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="stylesheet" href="/static/css/editor.css">
+<link rel="stylesheet" href="/static/lib/katex/katex.min.css">
+<script src="/static/lib/katex/katex.min.js"></script>
+<script src="/static/lib/mermaid/mermaid.min.js"></script>
+<script src="/static/js/report.js" defer></script>
+<script src="/static/js/editor.js" defer></script>
+</head>
+<body class="editor">
+<header>
+  <a id="back" href="/view/{_html.escape(safe)}">← Report</a>
+  <h1>{title}</h1>
+  <span id="status" role="status"></span>
+  <button id="save" type="button" title="Ctrl/⌘ + S" disabled>Save</button>
+</header>
+<div id="notice" role="alert" hidden></div>
+<div class="tools" role="toolbar" aria-label="Formatting">
+  <button type="button" data-tool="heading" title="Heading">H</button>
+  <button type="button" data-tool="bold" title="Bold (Ctrl/⌘ + B)"><b>B</b></button>
+  <button type="button" data-tool="italic" title="Italic (Ctrl/⌘ + I)"><i>I</i></button>
+  <button type="button" data-tool="list" title="List">List</button>
+  <button type="button" data-tool="link" title="Link">Link</button>
+  <button type="button" data-tool="code" title="Code">Code</button>
+  <button type="button" id="tab" aria-pressed="false">Preview</button>
+</div>
+<main>
+  <textarea id="source" aria-label="Markdown source" spellcheck="true">
+{_html.escape(source)}</textarea>
+  <section id="preview" class="report-content" aria-label="Preview"></section>
+</main>
+{_report_vars(safe, nonce, info["revision"])}</body>
+</html>"""
+    return _strict(Response(page, mimetype="text/html"), nonce)
+
+
+@app.route("/api/publish", methods=["POST"])
+def api_publish():
+    """Publish a report."""
+    data = _body()
+    title = _html.escape(str(data.get("title") or "Untitled"))
+    fmt = data.get("format", "md")
+    content = data.get("content")
+    source_path = data.get("source_path")
+    existing_filename = data.get("filename")
+
+    if existing_filename:
+        filename = os.path.basename(str(existing_filename))
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html", filename):
+            return jsonify({"error": "invalid filename (allowed: A-Z a-z 0-9 . _ - and .html)"}), 400
+    else:
+        slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or "report"
+        filename = f"{slug}-{uuid.uuid4().hex[:8]}.html"
+
+    filepath = REPORTS_DIR / filename
+
+    if source_path:
+        # Path traversal protection
+        try:
+            resolved = Path(source_path).resolve()
+            if not str(resolved).startswith(str(SOURCE_ROOT) + "/") and resolved != SOURCE_ROOT:
+                return jsonify({"error": f"source_path outside allowed root: {SOURCE_ROOT}"}), 400
+            with open(resolved, "r", encoding="utf-8") as f:
+                raw = f.read()
+        except Exception as e:
+            return jsonify({"error": f"Cannot read source_path: {e}"}), 400
+    elif isinstance(content, str):
+        raw = content
+    else:
+        return jsonify({"error": "Either 'content' or 'source_path' required"}), 400
+
+    try:
+        html = _build_html(title, fmt, raw)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
 
     resolve = data.get("resolve") or []
     if not isinstance(resolve, list):
         return jsonify({"error": "resolve must be a list of comment ids"}), 400
     with store.lock:
         info = _load_meta().get(filename, {})
-        created = not filepath.exists()
-        revision = 1 if created else info.get("revision", 1)
-        replaced_autosave = False
-        if not created:
-            previous = filepath.read_text(encoding="utf-8")
-            if revision not in store.revisions(filename):
-                store.save_revision(filename, revision, previous)  # Stand von vor 1.8
-            if store.revision_source(filename, revision) != raw or not store.keep:
-                revision += 1
-            autosave = _excalidraw_save_path(filename)
-            if autosave.exists():
-                # Sonst überdeckt der alte Autosave die neue Fassung
-                store.keep_autosave(filename, revision, autosave)
-                replaced_autosave = True
-        atomic_write(filepath, html)
-        store.save_revision(filename, revision, html, raw)
-        _update_meta(filename, title=title, format=fmt, revision=revision,
-                     trusted_template=fmt in ("md", "excalidraw", "revealjs"), approved=None,
-                     created=info.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S"))
+        edited = info.get("edited")
+        if edited and data.get("base_revision") != info["revision"]:
+            return jsonify({
+                "error": f"The user edited this report in the browser (revision {info['revision']}). Read "
+                         f"/api/reports/{filename}/source, merge your changes into it, and publish with "
+                         f"\"base_revision\": {info['revision']}.",
+                "revision": info["revision"]}), 409
+        created, revision, replaced_autosave = _store_version(filename, title, fmt, raw, html)
         resolved = store.resolve_many(filename, resolve)
-        store.notify(filename)
     url = f"{BASE_URL}/view/{filename}"
     log.info(f"Published: {filename} r{revision} ({len(html)} bytes, created={created})")
     result = {"filename": filename, "url": url, "created": created, "revision": revision}
@@ -1038,7 +1165,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
         )
 
     return f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1062,7 +1189,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
   <h1>{title}</h1>
 </header>
 <div id="excalidraw-app">
-  <div id="loading">⏳ Lade Excalidraw ...</div>
+  <div id="loading">⏳ Loading Excalidraw …</div>
 </div>
 <script nonce="{_NONCE_MARK}">
   (function () {{
@@ -1070,13 +1197,13 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
     function fail(msg) {{
       console.error("Excalidraw init failed:", msg);
       if (loading) {{
-        loading.textContent = "❌ Excalidraw konnte nicht geladen werden: " + msg;
+        loading.textContent = "❌ Excalidraw could not be loaded: " + msg;
         loading.style.color = "#cc6666";
       }}
     }}
 
     if (!window.ExcalidrawViewer) {{
-      fail("Bundle excalidraw-viewer.js nicht geladen (siehe static/lib/).");
+      fail("Bundle excalidraw-viewer.js not loaded (see static/lib/).");
       return;
     }}
 
@@ -1085,7 +1212,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
     var createRoot = window.ExcalidrawViewer.createRoot;
 
     if (!Excalidraw || !React || typeof createRoot !== "function") {{
-      fail("Bundle unvollständig (Excalidraw/React/createRoot fehlen).");
+      fail("Bundle incomplete (Excalidraw/React/createRoot missing).");
       return;
     }}
 
@@ -1095,8 +1222,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
 
     var lastElements = null;
 
-    /* Objekt-Liste für den Kommentar-Dropdown (id + lesbares Label).
-       Nutzt das Element-Array aus onChange (zuverlässig in diesem Bundle). */
+    /* Objects for the comment picker (id + readable label). */
     function publishObjects(els) {{
       if (els) lastElements = els;
       var list = [];
@@ -1108,7 +1234,7 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
         if (el.type === "text" && el.text) {{
           label = "Text: " + el.text.replace(/\\n/g, " ").slice(0, 40);
         }} else {{
-          var t = el.type || "Objekt";
+          var t = el.type || "Object";
           label = t.charAt(0).toUpperCase() + t.slice(1) + " #" + (i + 1);
         }}
         list.push({{ id: el.id, label: label }});
@@ -1142,9 +1268,8 @@ def _wrap_excalidraw(title: str, raw_json: str) -> str:
       }}, 800);
     }}
 
-    /* Lade gespeicherten Stand; sonst Original aus dem Report.
-       setTimeout(0): __REPORT_FILENAME__ wird nach diesem Skript injiziert,
-       daher erst in der nächsten Event-Loop-Runde holen. */
+    /* Load the saved drawing, else the published one.
+       setTimeout(0): __REPORT_FILENAME__ is set by a script after this one. */
     setTimeout(function () {{
     fetch("/api/reports/" + encodeURIComponent(window.__REPORT_FILENAME__ || "") + "/excalidraw")
       .then(function (r) {{ return r.json(); }})
@@ -1223,7 +1348,7 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
             slides_html += f'    <section>\n      {rendered}\n    </section>\n'
 
     return f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1280,7 +1405,7 @@ def _wrap_revealjs(title: str, markdown: str) -> str:
 
 @app.route("/api/quiz/result", methods=["POST"])
 def api_quiz_result():
-    """Speichere ein Quiz-Ergebnis persistent (außerhalb des Entwicklungsordners)."""
+    """Store a quiz or flashcard result."""
     data = request.get_json() or {}
     filename = (data.get("filename") or "").strip()
     if not filename:
@@ -1307,7 +1432,7 @@ def api_quiz_result():
 
 @app.route("/api/quiz/results", methods=["GET"])
 def api_quiz_results():
-    """Alle gespeicherten Quiz-Ergebnisse (optional nach filename filtern)."""
+    """List stored results, optionally for one filename."""
     filename = request.args.get("filename")
     if filename:
         return jsonify(_load_results(filename))
@@ -1326,7 +1451,7 @@ def api_quiz_results():
 
 @app.route("/api/quiz/results", methods=["DELETE"])
 def api_quiz_results_delete():
-    """Löscht alle gespeicherten Quiz-Ergebnisse (optional nach quiz_id/filename filtern)."""
+    """Delete the results of one quiz_id or filename."""
     quiz_id = request.args.get("quiz_id")
     filename = request.args.get("filename")
     if quiz_id:
@@ -1350,11 +1475,10 @@ def api_quiz_results_delete():
 
 @app.route("/quiz-results")
 def quiz_results_page():
-    """Aggregiert alle Quiz-Ergebnisse live, gruppiert nach Quiz (Base) + Version (quiz_id).
-    Jede Version hat ein Kontextmenü (Long-Press / Rechtsklick) mit Löschen-Funktion."""
+    """All results, grouped by quiz and version (quiz_id)."""
     import html as html_mod
 
-    # Gruppieren nach Typ und base (Quiz und Flashcard getrennt)
+    # Group by type and quiz
     groups = {}
     flash_groups = {}
     for fp in sorted(RESULTS_DIR.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
@@ -1402,7 +1526,7 @@ def quiz_results_page():
             f'<span class="ver-label">{html_mod.escape(e["version"])}</span>'
             f'<span class="ver-score">{e["score"]}/{e["total"]} · {e["pct"]}%</span>'
             f'<span class="ver-ts">{html_mod.escape(e["ts"])}</span>'
-            f'<span class="ver-hint">Rechtsklick / Long-Press für Löschen</span>'
+            f'<span class="ver-hint">Right-click or long press the quiz to delete</span>'
             f'</li>'
             for e in entries
         )
@@ -1411,7 +1535,7 @@ def quiz_results_page():
             f'<details>'
             f'<summary class="quiz-summary" data-quiz-base="{html_mod.escape(base)}">'
             f'<span class="card-title">📝 {html_mod.escape(base)}</span>'
-            f'<span class="card-meta">{len(entries)} Version(en) · Gesamt {total_score}/{total_total} · {overall_pct}%</span>'
+            f'<span class="card-meta">{len(entries)} attempt(s) · total {total_score}/{total_total} · {overall_pct}%</span>'
             f'<span class="quiz-score-bar"><span style="width:{overall_pct}%"></span></span>'
             f'</summary>'
             f'<ul class="quiz-versions">{versions_html}</ul>'
@@ -1424,13 +1548,13 @@ def quiz_results_page():
     for base, entries in sorted(flash_groups.items(), key=lambda kv: kv[1][0]["ts"] if kv[1] else "", reverse=True):
         latest = entries[0]
         avg = latest.get("avg_rating")
-        avg_str = f" · Ø {html_mod.escape(str(avg))}/5" if avg else ""
+        avg_str = f" · avg. rating {html_mod.escape(str(avg))}" if avg else ""
         versions_html = "".join(
             '<li class="quiz-version" data-quiz-id="%s">'
             '<span class="ver-label">%s</span>'
-            '<span class="ver-score">%d Karten</span>'
+            '<span class="ver-score">%d cards</span>'
             '<span class="ver-ts">%s</span>'
-            '<span class="ver-hint">Rechtsklick / Long-Press für Löschen</span>'
+            '<span class="ver-hint">Right-click or long press the quiz to delete</span>'
             '</li>' % (
                 html_mod.escape(e["version"]),
                 html_mod.escape(e["version"]),
@@ -1444,7 +1568,7 @@ def quiz_results_page():
             f'<details>'
             f'<summary class="quiz-summary" data-quiz-base="{html_mod.escape(base)}">'
             f'<span class="card-title">🃏 {html_mod.escape(base)}</span>'
-            f'<span class="card-meta">{len(entries)} Karte(n){avg_str} · {html_mod.escape(entries[0]["ts"])}</span>'
+            f'<span class="card-meta">{len(entries)} attempt(s){avg_str} · {html_mod.escape(entries[0]["ts"])}</span>'
             f'<span class="quiz-score-bar"><span style="width:100%"></span></span>'
             f'</summary>'
             f'<ul class="quiz-versions">{versions_html}</ul>'
@@ -1452,21 +1576,21 @@ def quiz_results_page():
             f'</div>'
         )
 
-    quiz_part = "".join(cards) or '<p class="empty">Noch keine Quiz-Ergebnisse vorhanden.</p>'
-    fc_part = "".join(fc_cards) or '<p class="empty">Noch keine Flashcard-Ergebnisse vorhanden.</p>'
-    cards_html = f'<section id="quiz-section"><h2>📝 Quiz-Ergebnisse</h2>{quiz_part}</section><section id="flashcard-section"><h2>🃏 Flashcard-Ergebnisse</h2>{fc_part}</section>'
+    quiz_part = "".join(cards) or '<p class="empty">No quiz results yet.</p>'
+    fc_part = "".join(fc_cards) or '<p class="empty">No flashcard results yet.</p>'
+    cards_html = f'<section id="quiz-section"><h2>📝 Quiz results</h2>{quiz_part}</section><section id="flashcard-section"><h2>🃏 Flashcard results</h2>{fc_part}</section>'
 
     detail = json.dumps(groups, ensure_ascii=False, indent=2)
 
     html = f"""<!DOCTYPE html>
-<html lang="de" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quiz-Ergebnisse</title>
+<title>Quiz results</title>
 <link rel="stylesheet" href="/static/css/style.css">
 <style>
-  /* ── Quiz-Ergebnisse — OpenClaw Design ─────────────────────────── */
+  /* ── Quiz results ─────────────────────────── */
   main {{ max-width: 960px; }}
 
   .quiz-progress {{
@@ -1488,7 +1612,7 @@ def quiz_results_page():
   .quiz-group details {{ width: 100%; }}
 
   .quiz-summary {{
-    cursor: pointer; padding: 1rem 1.2rem; list-style: none;
+    cursor: pointer; padding: 1rem 1.2rem 1rem 2.2rem; list-style: none; position: relative;
     -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none; touch-action: manipulation;
     display: flex; flex-direction: column; gap: 0.4rem;
@@ -1499,7 +1623,7 @@ def quiz_results_page():
 
   .quiz-summary::before {{
     content: '▶'; font-size: 0.65rem; color: var(--text-muted);
-    position: absolute; margin-top: 0.15rem;
+    position: absolute; left: 1rem; top: 1.35rem;
     transition: transform 0.15s;
   }}
   .quiz-group details[open] .quiz-summary::before {{ content: '▼'; }}
@@ -1590,18 +1714,18 @@ def quiz_results_page():
 </head>
 <body>
 <header>
-  <a href="/">← Übersicht</a>
-  <h1>📊 Quiz-Ergebnisse</h1>
+  <a href="/">← Reports</a>
+  <h1>📊 Quiz results</h1>
 </header>
 <main>
-  <p class="quiz-progress">Alle gespeicherten Quiz-Versuche · gruppiert nach Quiz + Version · automatisch aktualisiert bei jedem Submit.</p>
+  <p class="quiz-progress">All saved attempts, grouped by quiz and version.</p>
   {cards_html}
 </main>
-<footer><small>Report-Viewer · Quiz-Results</small></footer>
+<footer><small>Report-Viewer · Quiz results</small></footer>
 
 <div class="json-overlay" id="json-overlay" hidden>
   <div class="json-overlay-content" id="json-overlay-content"></div>
-  <button class="json-overlay-close" id="json-overlay-close">Schließen</button>
+  <button class="json-overlay-close" id="json-overlay-close">Close</button>
 </div>
 
 <script>
@@ -1613,7 +1737,7 @@ def quiz_results_page():
   var longPressed = false;
   var startX = 0, startY = 0;
 
-  /* Kontext-Menü aufbauen (identisch zum Dashboard) */
+  /* Context menu, as on the dashboard */
   function buildContext() {{
     var menu = document.createElement("div");
     menu.id = "ctx-menu";
@@ -1621,8 +1745,8 @@ def quiz_results_page():
     menu.hidden = true;
     menu.innerHTML =
       '<button data-act="show-json">📋 JSON Details</button>' +
-      '<button data-act="download-json">⬇️ JSON herunterladen</button>' +
-      '<button data-act="delete-version" class="danger">🗑️ Löschen</button>';
+      '<button data-act="download-json">⬇️ Download JSON</button>' +
+      '<button data-act="delete-version" class="danger">🗑️ Delete</button>';
     document.body.appendChild(menu);
     return menu;
   }}
@@ -1638,12 +1762,12 @@ def quiz_results_page():
 
   function hideContext() {{ if (ctx) ctx.hidden = true; }}
 
-  /* Karten-Kontext: Quiz-Base aus dem Menü-State */
+  /* Quiz the menu was opened for */
   function currentBase() {{
     return (ctx && ctx.dataset.quizBase) ? ctx.dataset.quizBase : "";
   }}
 
-  /* Versions-IDs der aktiven Kachel */
+  /* quiz_ids shown in that card */
   function versionIds(base) {{
     var summary = document.querySelector('.quiz-summary[data-quiz-base="' + CSS.escape(base) + '"]');
     if (!summary) return [];
@@ -1654,7 +1778,7 @@ def quiz_results_page():
     );
   }}
 
-  /* JSON für aktive Kachel laden (client-seitig gefiltert) */
+  /* Results of that card, filtered here */
   function fetchJson(base) {{
     return fetch("/api/quiz/results")
       .then(function (r) {{ return r.json(); }})
@@ -1672,7 +1796,7 @@ def quiz_results_page():
     hideContext();
 
     if (act === "delete-version") {{
-      if (!confirm('Quiz "' + base + '" mit ALLEN Versionen löschen?')) return;
+      if (!confirm('Delete all results of "' + base + '"?')) return;
       Promise.all(versionIds(base).map(function (qid) {{
         return fetch("/api/quiz/results?quiz_id=" + encodeURIComponent(qid), {{ method: "DELETE" }});
       }})).then(function () {{ location.reload(); }});
@@ -1704,7 +1828,6 @@ def quiz_results_page():
   }}
 
   document.addEventListener("DOMContentLoaded", function () {{
-    /* Kontext-Menü aufbauen */
     ctx = buildContext();
     ctx.addEventListener("click", function (e) {{
       var btn = e.target.closest("button[data-act]");
@@ -1712,23 +1835,23 @@ def quiz_results_page():
       onContextAction(btn.dataset.act);
     }});
 
-    /* Hauptkacheln verdrahten (identisch zum Dashboard) */
+    /* Cards */
     document.querySelectorAll(".quiz-summary").forEach(function (summary) {{
       var base = summary.dataset.quizBase;
 
-      /* Klick: Long-Press unterdrücken */
+      /* Ignore the click that ends a long press */
       summary.addEventListener("click", function (e) {{
         if (e.target.closest("#ctx-menu")) return;
         if (longPressed) {{ longPressed = false; return; }}
       }});
 
-      /* Rechtsklick → Kontextmenü */
+      /* Right-click */
       summary.addEventListener("contextmenu", function (e) {{
         e.preventDefault();
         showContext(e.clientX, e.clientY, base);
       }});
 
-      /* Long-Press (Maus, 500ms) → Kontextmenü */
+      /* Long press, mouse */
       summary.addEventListener("mousedown", function (e) {{
         if (e.button !== 0) return;
         if (e.target.closest("#ctx-menu")) return;
@@ -1741,7 +1864,7 @@ def quiz_results_page():
       summary.addEventListener("mouseup", function () {{ clearTimeout(pressTimer); }});
       summary.addEventListener("mouseleave", function () {{ clearTimeout(pressTimer); }});
 
-      /* Long-Press (Touch, 500ms) → Kontextmenü */
+      /* Long press, touch */
       summary.addEventListener("touchstart", function (e) {{
         if (e.touches.length !== 1) return;
         var t = e.touches[0];
@@ -1763,7 +1886,7 @@ def quiz_results_page():
       }}, {{ passive: true }});
     }});
 
-    /* Escape schließt Menü + Overlay */
+    /* Escape closes menu and overlay */
     document.addEventListener("keydown", function (e) {{
       if (e.key !== "Escape") return;
       hideContext();
@@ -1771,7 +1894,7 @@ def quiz_results_page():
       if (ov) ov.hidden = true;
     }});
 
-    /* Overlay schließen */
+    /* Close the overlay */
     var overlay = document.getElementById("json-overlay");
     var closeBtn = document.getElementById("json-overlay-close");
     if (overlay && closeBtn) {{
@@ -1797,5 +1920,5 @@ if __name__ == "__main__":
     log.info(f"Reports dir: {REPORTS_DIR}")
     log.info(f"Base URL: {BASE_URL}")
     if AUTH_OFF and HOST not in LOOPBACK:
-        log.warning("REPORT_VIEWER_AUTH=off: jedes Gerät im Netz kann Reports lesen, ändern und löschen.")
+        log.warning("REPORT_VIEWER_AUTH=off: every device on the network can read, change and delete reports.")
     app.run(host=HOST, port=PORT, debug=False)

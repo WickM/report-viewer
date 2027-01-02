@@ -21,6 +21,8 @@ Readers mark text, or click an image or diagram, and collect comments in a sideb
 
 Plain REST cannot wake an agent that has ended its turn. The sidebar therefore shows whether an agent is waiting, and comments stay stored until it asks.
 
+**Edit** opens Markdown and Reveal.js reports in an editor with live preview. Saving creates a new version. The agent cannot overwrite such an edit by accident: publishing then requires `base_revision`.
+
 Drafts live in the browser (`localStorage`) until they are sent.
 
 ### 3. Interactive quizzes (working)
@@ -31,7 +33,7 @@ HTML quiz pages served under `/view/<filename>`. Supported question types:
 | `mc` | `q`, `options`, `correct` (index), `why` | click an option |
 | `tf` | `q`, `correct` (true/false), `why` | click true or false |
 | `cloze` | `q` (with `__` gap), `answer`, `why` | typed input |
-| `text` | `q`, `answer` (`;` separated), `why` | typed input |
+| `text` | `q`, `answer` (several accepted answers: `;` separated), `why` | typed input |
 
 Quiz results post to `/api/quiz/result` on completion and appear on `/quiz-results`.
 
@@ -63,6 +65,9 @@ Flashcard pages served under `/view/<filename>`. Each card shows a question on t
 | GET | `/api/reports/<filename>/state` | Browser: live state (`?since=<token>&wait=<0-25>`) |
 | POST | `/api/reports/<filename>/approve` | Approve the current version |
 | GET | `/api/reports/<filename>/revisions` | Stored versions |
+| GET, PUT | `/api/reports/<filename>/source` | Read or edit the Markdown source |
+| POST | `/api/preview` | Render Markdown without storing it |
+| GET | `/edit/<filename>` | Editor |
 | GET | `/diff/<filename>` | Changes between versions (`?from=&to=`) |
 | POST | `/api/quiz/result` | Save a quiz attempt result |
 | GET | `/api/quiz/results` | List all quiz results |

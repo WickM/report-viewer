@@ -36,6 +36,15 @@ curl -s -X POST http://localhost:8765/api/publish -H "Content-Type: application/
 
 The response has `filename`, `url`, `created` and `revision`. Give the user exactly this `url`; never build one yourself.
 
+### Edits by the user
+
+Users can edit `md` and `revealjs` reports in the browser (**Edit**). This changes the report, not your source file.
+
+- If feedback contains `edited`, or publishing returns `409`, read the current text first:
+  `GET /api/reports/<filename>/source` → `source`, `revision`.
+- Update your source file with it, apply your changes on top, and publish with `"base_revision":<revision>`.
+- Never discard the user's edits without asking.
+
 ## 3. Feedback loop
 
 The user collects comments in the browser and sends them as one batch. They are not notified to you: wait for them.
@@ -54,7 +63,8 @@ Choose what your environment supports:
 
 The browser shows the user whether an agent is waiting, and asks them to tell you in the chat if not.
 
-**Result:** `comments` (open ones with new user activity), `approved`, and `cursor`. Pass `cursor` to the next call so
+**Result:** `comments` (open ones with new user activity), `approved`, `edited` (set if the user changed the
+text since your last publish; an edit alone does not end the wait), and `cursor`. Pass `cursor` to the next call so
 you only get what is new.
 
 | Field | Meaning |
@@ -116,7 +126,7 @@ Put them in `~/.report_viewer/env`, then restart the viewer.
 | `REPORT_VIEWER_TOKEN` | generated in `~/.report_viewer/token` | required from other devices; open `/?token=<token>` once |
 | `REPORT_VIEWER_AUTH` | on | `off` disables the token |
 | `REPORT_VIEWER_ROOT` | skill directory | files allowed for `source_path` |
-| `REPORT_VIEWER_REVISIONS` | `20` | versions kept per report, `0` keeps none |
+| `REPORT_VIEWER_REVISIONS` | `20` | versions kept per report, at least `1` |
 
 `REPORT_VIEWER_DATA_DIR` moves the data directory itself; set it in the process environment, not in the `env` file.
 

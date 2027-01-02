@@ -54,7 +54,7 @@ class Store:
     def __init__(self, comments_dir: Path, revisions_dir: Path, keep_revisions: int = 20):
         self.comments_dir = comments_dir
         self.revisions_dir = revisions_dir
-        self.keep = max(0, keep_revisions)
+        self.keep = max(1, keep_revisions)  # the current source is needed for editing
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
         self._boot = f"{int(time.time() * 1000):x}"
@@ -116,7 +116,7 @@ class Store:
                 seq = self.next_seq()
                 entry = {
                     "id": seq, "filename": filename,
-                    "author": _text(author, 60) or ("Agent" if role == "agent" else "Anonym"),
+                    "author": _text(author, 60) or ("Agent" if role == "agent" else "Anonymous"),
                     "role": role, "text": _text(item.get("text")),
                     "quote": _text(item.get("quote")),
                     "kind": item.get("kind") if item.get("kind") in KINDS else "change",
@@ -176,7 +176,7 @@ class Store:
             seq = self.next_seq()
             c["replies"].append({
                 "id": seq, "role": role, "text": _text(text), "created": _now(),
-                "author": _text(author, 60) or ("Agent" if role == "agent" else "Anonym"),
+                "author": _text(author, 60) or ("Agent" if role == "agent" else "Anonymous"),
             })
             if role == "user":
                 c["user_seq"] = seq
@@ -213,7 +213,7 @@ class Store:
         return (self._waiting.get(filename, 0) > 0
                 or time.monotonic() - self._last_poll.get(filename, -1e9) < AGENT_GRACE)
 
-    def wait_feedback(self, filename: str, after: int, wait: float, approval) -> dict:
+    def wait_feedback(self, filename: str, after: int, wait: float, get_info) -> dict:
         """User activity newer than `after`; blocks up to `wait` seconds."""
         deadline = time.monotonic() + wait
         with self.changed:
@@ -224,7 +224,8 @@ class Store:
                 while True:
                     items = [c for c in self.comments(filename)
                              if c["user_seq"] > after and c["status"] != "done"]
-                    ok = approval()
+                    info = get_info()
+                    ok = info.get("approved")
                     approved = bool(ok and ok["seq"] > after)
                     left = deadline - time.monotonic()
                     if items or approved or left <= 0:
@@ -240,7 +241,7 @@ class Store:
                     self.notify(filename)
         cursor = max([after] + [c["user_seq"] for c in items] + ([ok["seq"]] if approved else []))
         return {"filename": filename, "has_feedback": bool(items or approved),
-                "approved": approved, "comments": items, "cursor": cursor}
+                "approved": approved, "edited": info.get("edited"), "comments": items, "cursor": cursor}
 
     def _token(self, filename: str) -> str:
         return (f"{self._boot}-{self._versions.get(filename, 0)}"
@@ -267,8 +268,6 @@ class Store:
                       if p.stem.isdigit())
 
     def save_revision(self, filename: str, number: int, html: str, source=None) -> None:
-        if not self.keep:
-            return
         d = self._rev_dir(filename)
         d.mkdir(parents=True, exist_ok=True)
         atomic_write(d / f"{number}.html", html)
@@ -279,21 +278,23 @@ class Store:
                 p.unlink()
 
     def keep_autosave(self, filename: str, number: int, path: Path) -> None:
-        if self.keep:
-            d = self._rev_dir(filename)
-            d.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, d / f"{number}.autosave.json")
+        d = self._rev_dir(filename)
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, d / f"{number}.autosave.json")
         path.unlink()
 
     def revision_html(self, filename: str, number: int):
         p = self._rev_dir(filename) / f"{number}.html"
         return p.read_text(encoding="utf-8") if p.exists() else None
 
-    def revision_source(self, filename: str, number: int):
+    def source(self, filename: str, number: int):
+        """Source of a revision; None for versions from before 1.8."""
         p = self._rev_dir(filename) / f"{number}.src"
-        if p.exists():
-            return p.read_text(encoding="utf-8")
-        return self.revision_html(filename, number)
+        return p.read_text(encoding="utf-8") if p.exists() else None
+
+    def revision_source(self, filename: str, number: int):
+        source = self.source(filename, number)
+        return self.revision_html(filename, number) if source is None else source
 
 
 def _words(old: str, new: str) -> tuple:

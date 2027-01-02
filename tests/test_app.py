@@ -153,9 +153,46 @@ class ViewerTest(unittest.TestCase):
 
     def test_dashboard_keeps_published_format(self):
         self.publish("a\n\n---\n\nb", "revealjs")
-        page = self.c.get("/", headers={"Accept-Language": "en"}).text
+        page = self.c.get("/").text
         self.assertIn("Newest first", page)
         self.assertEqual(viewer._load_meta()[self.f]["format"], "revealjs")
+
+    def edit(self, source, base):
+        return self.c.put(f"/api/reports/{self.f}/source", headers=BROWSER,
+                          json={"source": source, "base_revision": base, "author": "M"})
+
+    def test_edit_in_browser(self):
+        self.assertIn(f'href="/edit/{self.f}"', self.c.get(f"/view/{self.f}").text)
+        self.assertEqual(self.edit("# Mine", 1).json["revision"], 2)
+        self.assertEqual(self.edit("# Late", 1).status_code, 409)
+        self.assertEqual(self.edit(" ", 2).status_code, 400)
+        r = self.c.get(f"/api/reports/{self.f}/source").json
+        self.assertEqual((r["source"], r["edited"]["author"]), ("# Mine", "M"))
+        self.assertEqual(self.feedback()["edited"]["revision"], 2)
+        self.assertFalse(self.feedback()["has_feedback"])
+
+    def test_agent_cannot_overwrite_an_edit_by_accident(self):
+        self.edit("# Mine", 1)
+        body = {"title": "T", "format": "md", "content": "# Agent", "filename": self.f}
+        r = self.c.post("/api/publish", json=body)
+        self.assertEqual((r.status_code, r.json["revision"]), (409, 2))
+        self.assertEqual(self.publish("# Merged", base_revision=2)["revision"], 3)
+        self.assertEqual(self.publish("# Next")["revision"], 4)
+
+    def test_what_cannot_be_edited(self):
+        self.publish("<p>x</p>", "html")
+        self.assertEqual(self.edit("x", 2).status_code, 404)
+        self.assertEqual(self.c.get(f"/edit/{self.f}").status_code, 404)
+        (viewer.REPORTS_DIR / "pre18.html").write_text("<p>old</p>")
+        self.assertEqual(self.c.get("/edit/pre18.html").status_code, 404)
+
+    def test_editor_escapes_source(self):
+        source = "\n</textarea><script>alert(1)</script>"
+        self.publish(source)
+        page = self.c.get(f"/edit/{self.f}").text
+        self.assertNotIn("<script>alert", page)
+        self.assertIn('spellcheck="true">\n\n&lt;/textarea', page)
+        self.assertNotIn("<script>", self.c.post("/api/preview", json={"source": source}).json["html"])
 
     def test_math(self):
         html = viewer.render_markdown(r"$a<b$ and $$\begin{x}1\\2\end{x}$$, costs $5 and $10, \$x, `echo $A $B`")

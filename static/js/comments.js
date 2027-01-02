@@ -14,52 +14,28 @@
   /* ── Texts ──────────────────────────────────────────────────── */
 
   var TEXT = {
-    de: {
-      comments: "Kommentare", comment: "Kommentieren", close: "Schließen", change: "Änderung",
-      question: "Frage", open: "Offen", in_progress: "In Arbeit", needs_input: "Rückfrage",
-      done: "Erledigt", draft: "Entwurf", drafts: "Entwürfe", lost: "Stelle nicht mehr gefunden",
-      whole: "Ganzer Report", element: "Element", card: "Karte", addWhole: "Zum ganzen Report",
-      placeholder: "Was soll der Agent tun oder beantworten?", name: "Dein Name (optional)",
-      add: "Hinzufügen", save: "Speichern", cancel: "Abbrechen", edit: "Bearbeiten",
-      del: "Löschen", reply: "Antworten", replyPh: "Antwort …", sendReply: "Antwort senden",
-      resolve: "Erledigt", reopen: "Wieder öffnen", send1: "1 Kommentar an Agent senden",
-      sendN: "{n} Kommentare an Agent senden", approve: "Freigeben",
-      approved: "Version {n} freigegeben", empty: "Noch keine Kommentare.",
-      emptyHint: "Markiere Text oder klicke auf ein Bild oder Diagramm.",
-      emptyFrame: "Dieser Report läuft isoliert. Kommentiere ihn als Ganzes.",
-      waiting: "Agent wartet auf dein Feedback", working: "Agent arbeitet daran",
-      away: "Gesendet. Sag deinem Agenten im Chat Bescheid.", idle: "Agent wartet gerade nicht",
-      offline: "Keine Verbindung zum Viewer", copy: "Nachricht kopieren", copied: "Kopiert",
-      prompt: "Bitte bearbeite das Feedback zum Report {f}.",
-      newVersion: "Neue Version {n}", reload: "Neu laden", diff: "Änderungen", deleted: "Gelöscht",
-      undo: "Rückgängig", failed: "Nicht gespeichert: ", object: "Objekt (optional)",
-      gone: "Dieser Report wurde gelöscht.", you: "Du", kind: "Art"
-    },
-    en: {
-      comments: "Comments", comment: "Comment", close: "Close", change: "Change",
-      question: "Question", open: "Open", in_progress: "In progress", needs_input: "Needs input",
-      done: "Done", draft: "Draft", drafts: "Drafts", lost: "Passage no longer found",
-      whole: "Whole report", element: "Element", card: "Card", addWhole: "On the whole report",
-      placeholder: "What should the agent do or answer?", name: "Your name (optional)",
-      add: "Add", save: "Save", cancel: "Cancel", edit: "Edit",
-      del: "Delete", reply: "Reply", replyPh: "Reply …", sendReply: "Send reply",
-      resolve: "Done", reopen: "Reopen", send1: "Send 1 comment to agent",
-      sendN: "Send {n} comments to agent", approve: "Approve",
-      approved: "Version {n} approved", empty: "No comments yet.",
-      emptyHint: "Select text, or click an image or diagram.",
-      emptyFrame: "This report runs isolated. Comment on it as a whole.",
-      waiting: "Agent is waiting for your feedback", working: "Agent is working on it",
-      away: "Sent. Let your agent know in the chat.", idle: "Agent is not waiting right now",
-      offline: "No connection to the viewer", copy: "Copy message", copied: "Copied",
-      prompt: "Please process the feedback on report {f}.",
-      newVersion: "New version {n}", reload: "Reload", diff: "Changes", deleted: "Deleted",
-      undo: "Undo", failed: "Not saved: ", object: "Object (optional)",
-      gone: "This report was deleted.", you: "You", kind: "Kind"
-    }
+    comments: "Comments", comment: "Comment", close: "Close", change: "Change",
+    question: "Question", open: "Open", in_progress: "In progress", needs_input: "Needs input",
+    done: "Done", draft: "Draft", drafts: "Drafts", lost: "Passage no longer found",
+    whole: "Whole report", element: "Element", card: "Card", addWhole: "On the whole report",
+    placeholder: "What should the agent do or answer?", name: "Your name (optional)",
+    add: "Add", save: "Save", cancel: "Cancel", edit: "Edit",
+    del: "Delete", reply: "Reply", replyPh: "Reply …", sendReply: "Send reply",
+    resolve: "Done", reopen: "Reopen", send1: "Send 1 comment to agent",
+    sendN: "Send {n} comments to agent", approve: "Approve",
+    approved: "Version {n} approved", empty: "No comments yet.",
+    emptyHint: "Select text, or click an image or diagram.",
+    emptyFrame: "This report runs isolated. Comment on it as a whole.",
+    waiting: "Agent is waiting for your feedback", working: "Agent is working on it",
+    away: "Sent. Let your agent know in the chat.", idle: "Agent is not waiting right now",
+    offline: "No connection to the viewer", copy: "Copy message", copied: "Copied",
+    prompt: "Please process the feedback on report {f}.",
+    newVersion: "New version {n}", reload: "Reload", diff: "Changes", deleted: "Deleted",
+    undo: "Undo", failed: "Not saved: ", object: "Object (optional)",
+    gone: "This report was deleted.", you: "You", kind: "Kind"
   };
-  var LANG = /^de/i.test(navigator.language || "") ? "de" : "en";
   function t(key, vars) {
-    return TEXT[LANG][key].replace(/\{(\w)\}/g, function (_, k) { return vars[k]; });
+    return TEXT[key].replace(/\{(\w)\}/g, function (_, k) { return vars[k]; });
   }
   var ICON = { draft: "✎", open: "●", in_progress: "◐", needs_input: "?", done: "✓" };
 
@@ -121,7 +97,7 @@
 
   /* ── Anchoring: quote plus surrounding text ─────────────────── */
 
-  var SKIP = "script, style, noscript, textarea, button, select, svg, .mermaid, .katex-inline, .katex-block, #rv-comments";
+  var SKIP = "script, style, noscript, textarea, button, select, svg, .mermaid, .katex-inline, .katex-block, .rv-edit, #rv-comments";
 
   /* Visible text with collapsed whitespace; map[i] = [node, offset] of character i. */
   function textIndex() {
@@ -477,13 +453,13 @@
       var obj = (window.__EXCAL_OBJECTS__ || []).filter(function (o) { return o.id === c.excal_id; })[0];
       return obj ? obj.label : t("element");
     }
-    if (c.quote) return "„" + c.quote + "“";
+    if (c.quote) return "“" + c.quote + "”";
     return t("whole");
   }
 
   function message(m) {
     var agent = m.role === "agent";
-    var who = agent ? (m.author || "Agent") : (!m.author || m.author === "Anonym" ? t("you") : m.author);
+    var who = agent ? (m.author || "Agent") : (!m.author || /^Anonym(ous)?$/.test(m.author) ? t("you") : m.author);
     return h("div", { className: "msg" + (agent ? " agent" : "") },
       h("div", { className: "meta" }, h("b", {}, who), " ", (m.created || "").slice(0, 16).replace("T", " ")),
       h("div", { className: "text" }, m.text));
@@ -737,7 +713,7 @@
     ui.panel = h("aside", { className: "panel", hidden: true, "aria-label": t("comments") },
       h("header", {}, h("h2", {}, t("comments")), ui.close),
       ui.presence, ui.banner, ui.list, ui.composer, ui.footer);
-    var box = h("div", { className: "rv", lang: LANG, hidden: true }, ui.float, ui.toggle, ui.panel, ui.toast);
+    var box = h("div", { className: "rv", lang: "en", hidden: true }, ui.float, ui.toggle, ui.panel, ui.toast);
     box.dataset.theme = theme;
     var css = h("link", { rel: "stylesheet", href: "/static/css/comments.css" });
     css.addEventListener("load", function () { box.hidden = false; });

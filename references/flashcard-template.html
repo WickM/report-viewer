@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -42,30 +42,30 @@
 </head>
 <body>
   <header>
-    <a href="/">← Übersicht</a>
+    <a href="/">← Reports</a>
     <h1>[TITLE]</h1>
   </header>
-  <div class="sub">Karte antippen zum Umdrehen, dann selbst bewerten.</div>
+  <div class="sub">Tap the card to flip it, then rate yourself.</div>
   <div class="progress"><div id="bar"></div></div>
   <div class="counter" id="counter"></div>
 
   <div class="scene" id="scene">
     <div class="fc-card" id="card" data-no-comment>
-      <div class="face front"><span class="label">Frage</span><span id="front"></span></div>
-      <div class="face back"><span class="label">Antwort</span><span id="back"></span></div>
+      <div class="face front"><span class="label">Question</span><span id="front"></span></div>
+      <div class="face back"><span class="label">Answer</span><span id="back"></span></div>
     </div>
   </div>
 
   <div class="actions" id="actions">
-    <button class="bad" id="btnBad" disabled>✗ Falsch</button>
-    <button class="ok" id="btnOk" disabled>✓ Richtig</button>
+    <button class="bad" id="btnBad" disabled>✗ Wrong</button>
+    <button class="ok" id="btnOk" disabled>✓ Right</button>
   </div>
-  <div class="hint" id="hint">Tippe auf die Karte, um die Antwort zu sehen.</div>
+  <div class="hint" id="hint">Tap the card to see the answer.</div>
 
   <div class="done" id="done">
-    <div>Fertig!</div>
+    <div>Done!</div>
     <div class="score" id="score"></div>
-    <button class="primary" id="restart">Nochmal</button>
+    <button class="primary" id="restart">Again</button>
   </div>
 
 <script>
@@ -86,12 +86,10 @@ function show(){
   $("back").textContent = c.a;
   $("card").classList.remove("flipped");
   flipped = false;
-  markActiveCard();
-  document.dispatchEvent(new CustomEvent("fc:cardchanged"));
-  $("counter").textContent = `Karte ${idx+1} von ${CARDS.length}`;
+  $("counter").textContent = `Card ${idx+1} of ${CARDS.length}`;
   $("bar").style.width = (idx/CARDS.length*100) + "%";
   $("btnOk").disabled = true; $("btnBad").disabled = true;
-  $("hint").textContent = "Tippe auf die Karte, um die Antwort zu sehen.";
+  $("hint").textContent = "Tap the card to see the answer.";
 }
 
 function flip(){
@@ -99,7 +97,7 @@ function flip(){
   flipped = true;
   $("card").classList.add("flipped");
   $("btnOk").disabled = false; $("btnBad").disabled = false;
-  $("hint").textContent = "Wie gut hast du es gewusst?";
+  $("hint").textContent = "Did you know it?";
 }
 
 function rate(correct){
@@ -118,7 +116,7 @@ function finish(){
   $("bar").style.width = "100%";
   $("done").style.display = "block";
   const pct = Math.round(ok/CARDS.length*100);
-  $("score").textContent = `${ok} / ${CARDS.length} richtig (${pct}%)`;
+  $("score").textContent = `${ok} / ${CARDS.length} right (${pct}%)`;
   saveResult();
 }
 
@@ -139,10 +137,10 @@ function saveResult(){
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (d) {
       $("score").textContent += d
-        ? " · ✓ gespeichert"
-        : " · ⚠ nicht gespeichert";
+        ? " · ✓ saved"
+        : " · ⚠ not saved";
     })
-    .catch(function () { $("score").textContent += " · ⚠ nicht gespeichert"; });
+    .catch(function () { $("score").textContent += " · ⚠ not saved"; });
 }
 
 function restart(){
@@ -158,10 +156,6 @@ $("btnOk").addEventListener("click", () => rate(true));
 $("btnBad").addEventListener("click", () => rate(false));
 $("restart").addEventListener("click", restart);
 
-/* Aktive Karte für die Kommentar-Anker (comments.js liest document.body.dataset.fcCard) */
-function markActiveCard(){
-  document.body.dataset.fcCard = order[idx];
-}
 restart();
 </script>
 </body>
