@@ -303,7 +303,7 @@ form button:hover { background: var(--accent-hover); }
 .ctx-menu button.danger { color: var(--error); }
 .ctx-menu button.danger:hover { background: rgba(204,102,102,0.15); }
 
-.card-open-badge { font-size: 0.75rem; margin-left: 6px; color: var(--text-muted); }
+.card-open-badge { font-size: 0.8rem; font-weight: 600; margin-left: 8px; color: var(--accent); }
 
 /* ── Diff page ──────────────────────────────────────────────────────── */
 

@@ -149,6 +149,26 @@ const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Q
       await p.getByText("Approve anyway").click();
       await p.getByText("Version 1 approved").waitFor();
     });
+    await test("agent question: dashboard link and sidebar opens", async () => {
+      await publish("g.html", "Some text $x$");
+      await call("POST", "/api/comments", { filename: "g.html", role: "agent", author: "Bot", status: "needs_input", quote: "Some text", text: "Really?" });
+      const p = await open("t.html");
+      const missing = [];
+      p.on("response", (r) => r.status() >= 400 && missing.push(r.url()));
+      await p.goto(base + "/");
+      await p.locator('.card[data-filename="g.html"] .card-open-badge').click();
+      await p.waitForURL("**/view/g.html#comments");
+      await p.getByText("Really?").waitFor();
+      await p.waitForTimeout(500);
+      assert.deepEqual(missing.filter((u) => !u.endsWith("favicon.ico")), []);
+      const q = await (await browser.newContext({ viewport: { width: 1360, height: 850 } })).newPage();
+      await q.goto(base + "/view/g.html");
+      await q.getByText("Really?").waitFor();
+      await q.getByRole("button", { name: "Close" }).click();
+      await q.reload();
+      await q.waitForTimeout(700);
+      assert.equal(await q.locator(".panel").isVisible(), false);
+    });
     await test("reveal: typing does not change slides", async () => {
       await publish("v.html", "Eins\n\n---\n\nZwei Wort\n\n---\n\nDrei", "revealjs");
       const p = await open("v.html");

@@ -90,7 +90,7 @@
       /* Click opens the report */
       card.addEventListener("click", function (e) {
         /* Not from the menu */
-        if (e.target.closest("#ctx-menu")) return;
+        if (e.target.closest("#ctx-menu, .card-open-badge")) return;
         /* Ignore the click that ends a long press */
         if (longPressed) { longPressed = false; return; }
         window.location.href = "/view/" + encodeURIComponent(filename);

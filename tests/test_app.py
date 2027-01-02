@@ -98,6 +98,12 @@ class ViewerTest(unittest.TestCase):
         self.c.patch(f"/api/comments/{cid}", json={"status": "open"}, headers=BROWSER)
         self.assertTrue(self.feedback(cursor)["has_feedback"])
 
+    def test_agent_comment(self):
+        c = self.comment("why?", role="agent", status="needs_input")
+        self.assertEqual((c["role"], c["status"]), ("agent", "needs_input"))
+        self.assertFalse(self.feedback()["has_feedback"])
+        self.assertIn("error", self.comment("x", status="done"))
+
     def test_bad_input(self):
         cid = self.comment()["id"]
         for method, url, body in [

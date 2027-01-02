@@ -21,7 +21,7 @@ import html as _html
 
 from rv_store import KINDS, STATUSES, Store, atomic_write, diff_lines, read_json
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 
 
 def _script_safe(value):
@@ -374,7 +374,10 @@ def api_comments_add():
     filename = _report_name(data.get("filename"))
     if not filename or not isinstance(data.get("text"), str) or not data["text"].strip():
         return jsonify({"error": "filename and text required"}), 400
-    return jsonify(store.add(filename, [data], data.get("author"), _role(data, "user"))[0]), 201
+    role, status = _role(data, "user"), data.get("status")
+    if status is not None and (role != "agent" or status not in STATUSES):
+        return jsonify({"error": f"status is for agents, one of {', '.join(STATUSES)}"}), 400
+    return jsonify(store.add(filename, [data], data.get("author"), role, status)[0]), 201
 
 
 @app.route("/api/comments/<int:cid>", methods=["PATCH"])
@@ -641,7 +644,8 @@ def _render_index(reports):
                 "format": esc(r["format"])} for r in reports]
     def badges(r):
         muted = "" if r["comments_enabled"] else '<span class="card-comments-badge">🔇</span>'
-        count = f'<span class="card-open-badge">💬 {r["open"]}</span>' if r["open"] else ""
+        count = (f'<a class="card-open-badge" href="/view/{r["filename"]}#comments">💬 {r["open"]} open</a>'
+                 if r["open"] else "")
         return muted + count
 
     cards = "".join(
@@ -662,7 +666,7 @@ def _render_index(reports):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report-Viewer</title>
 <link rel="stylesheet" href="/static/css/style.css">
-<script src="/static/js/dashboard.js?v=4" defer></script>
+<script src="/static/js/dashboard.js?v=5" defer></script>
 </head>
 <body>
 <header>

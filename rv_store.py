@@ -106,7 +106,7 @@ class Store:
     def _save(self, path: Path, comments: list) -> None:
         atomic_write(path, json.dumps(comments, ensure_ascii=False))
 
-    def add(self, filename: str, items: list, author: str, role: str = "user") -> list:
+    def add(self, filename: str, items: list, author: str, role: str = "user", status=None) -> list:
         """Append comments in one write, so waiting agents see the whole batch."""
         new = []
         with self.lock:
@@ -131,6 +131,8 @@ class Store:
                 for key in ("pos", "revision", "card_ref"):
                     if isinstance(item.get(key), int) and not isinstance(item[key], bool):
                         entry[key] = item[key]
+                if status:
+                    self._set_status(entry, status)
                 comments.append(entry)
                 new.append(entry)
             self._save(path, comments)

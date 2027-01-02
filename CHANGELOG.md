@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.2
+
+- The comment count on the dashboard is a link that opens the report with its comments.
+- The sidebar opens by itself on wide screens when the agent has asked something.
+- Agents can set `status` when they add a comment; `SKILL.md` explains how agents comment themselves.
+- Fixed: fonts for formulas were missing.
+
 ## 1.8.1
 
 - Fixed: `scripts/wait-feedback.sh` was not executable. The docs now call both scripts through `bash`, because some installers drop the executable bit.

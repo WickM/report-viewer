@@ -59,7 +59,7 @@
   }
   var store = {
     get: function (area, key, fallback) {
-      try { return JSON.parse(window[area].getItem(key)) || fallback; } catch (e) { return fallback; }
+      try { var v = JSON.parse(window[area].getItem(key)); return v === null ? fallback : v; } catch (e) { return fallback; }
     },
     set: function (area, key, value) {
       try { window[area].setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked */ }
@@ -655,7 +655,16 @@
 
   /* ── Live state ─────────────────────────────────────────────── */
 
-  function apply(next) { online = true; state = next; render(); }
+  /* Show waiting questions without being asked, unless the user closed the sidebar before. */
+  var first = true;
+  function apply(next) {
+    online = true;
+    state = next;
+    if (first && innerWidth >= 1100 && store.get("sessionStorage", "rv-open", null) === null &&
+        next.comments.some(function (c) { return c.status === "needs_input"; })) openPanel();
+    first = false;
+    render();
+  }
   function refresh() { return api("GET", STATE_URL).then(apply, function () { /* poll() reports it */ }); }
 
   function poll() {
@@ -747,7 +756,7 @@
     }
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") hideFloat(); });
     addEventListener("pagehide", function () { if (flushDelete) flushDelete(); });
-    if (store.get("sessionStorage", "rv-open", false)) openPanel();
+    if (location.hash === "#comments" || store.get("sessionStorage", "rv-open", false)) openPanel();
     render();
     poll();
   }
