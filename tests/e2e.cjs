@@ -2,7 +2,8 @@
  *   PYTHON=<venv python> PLAYWRIGHT=<path to playwright-core> CHROMIUM=<binary> node tests/e2e.cjs */
 const { spawn, execFile } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), assert = require("assert");
-const { chromium } = require(process.env.PLAYWRIGHT || "playwright-core");
+const engine = process.env.BROWSER || "chromium";       /* or firefox, webkit */
+const browserType = require(process.env.PLAYWRIGHT || "playwright-core")[engine];
 const root = path.join(__dirname, ".."), port = 8798, base = `http://localhost:${port}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rv-e2e-")), shots = process.env.SHOTS;
 const env = { ...process.env, REPORT_VIEWER_DATA_DIR: dir, REPORT_VIEWER_RESULTS_DIR: dir + "/results",
@@ -17,11 +18,12 @@ const wait = (file, cursor = 0, max = 15) => new Promise((ok) => execFile(root +
 const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Quartal. Formel $x^2$ hier.\n\nGleicher Satz.\n\nMitte.\n\nGleicher Satz.\n\n```mermaid\ngraph TD; A-->B\n```\n";
 
 (async () => {
+  if (await call("GET", "/api/health").catch(() => null)) throw new Error(`port ${port} is in use, stop the old test server`);
   const server = spawn(process.env.PYTHON || "python3", [root + "/app.py"], { env, stdio: "ignore" });
   let browser, failed = 0;
   try {
     for (let i = 0; i < 40; i++) { try { await call("GET", "/api/health"); break; } catch { await new Promise((r) => setTimeout(r, 250)); } }
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--no-sandbox"] });
+    browser = await browserType.launch(engine === "chromium" ? { executablePath: process.env.CHROMIUM, args: ["--no-sandbox"] } : {});
     const errors = [];
     const open = async (file, opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 1360, height: 850 }, ...opts });
@@ -39,7 +41,9 @@ const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Q
     }, [from, to, nth]);
     const write = async (page, text) => { await page.locator(".float").click(); await page.locator(".composer textarea").fill(text); await page.getByRole("button", { name: "Add" }).click(); };
     const shot = (page, name) => shots && page.screenshot({ path: `${shots}/${name}.png` });
-    const test = async (name, fn) => { try { await fn(); console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + String(e.message).split("\n").slice(0, 6).join("\n     ")); } };
+    const only = process.env.ONLY && new RegExp(process.env.ONLY);
+    const test = async (name, fn) => { if (only && !only.test(name)) return; try { await fn(); console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + String(e.message).split("\n").slice(0, 6).join("\n     ")); }
+      for (const c of browser.contexts()) if (c !== page.context()) await c.close(); };   /* saves memory */
 
     await publish("a.html", MD);
     const page = await open("a.html");
@@ -168,6 +172,22 @@ const MD = "# Quartal\n\nDer Umsatz stieg um **12 %** im [letzten](http://x.y) Q
       await q.reload();
       await q.waitForTimeout(700);
       assert.equal(await q.locator(".panel").isVisible(), false);
+    });
+    await test("links in a sandboxed report leave the sandbox", async () => {
+      const p = await open("s.html");
+      await publish("l.html", "<html><body><a href='/'>Home</a><a id='j' href='#x'>Jump</a><p id='x'>x</p><script>1</script></body></html>", "html");
+      await p.goto(base + "/view/l.html");
+      const frame = p.frameLocator("iframe.report-frame");
+      await frame.getByText("Jump").click();
+      assert.equal(p.url(), base + "/view/l.html");
+      await frame.getByText("Home").click();
+      await p.waitForURL(base + "/");
+      await p.locator('.card[data-filename="g.html"] .card-open-badge').click();
+      await p.getByText("Really?").waitFor();
+      await p.goto(base + "/view/l.html");
+      await frame.locator("body").evaluate(() => parent.postMessage({ rvOpen: "http://example.org/" }, "*"));
+      await p.waitForTimeout(300);
+      assert.equal(p.url(), base + "/view/l.html");
     });
     await test("reveal: typing does not change slides", async () => {
       await publish("v.html", "Eins\n\n---\n\nZwei Wort\n\n---\n\nDrei", "revealjs");

@@ -736,6 +736,26 @@ def _strict(resp: Response, nonce: str, extra: str = "") -> Response:
     return resp
 
 
+# A link to another viewer page must not open inside the sandbox: API calls fail
+# there. The frame asks its parent, which only follows links to this viewer.
+_FRAME_LINKS = """<script>
+document.addEventListener("click", function (e) {
+  var a = e.target.closest && e.target.closest("a[href]");
+  if (!a || parent === window || e.defaultPrevented || a.host !== location.host) return;
+  if (a.pathname === location.pathname && a.hash) return;
+  e.preventDefault();
+  parent.postMessage({ rvOpen: a.href }, "*");
+});
+</script>
+"""
+_PARENT_LINKS = """addEventListener("message", function (e) {
+  if (e.source !== document.querySelector("iframe.report-frame").contentWindow) return;
+  if (!e.data || typeof e.data.rvOpen !== "string") return;
+  var url = new URL(e.data.rvOpen, location.href);
+  if (url.origin === location.origin) location.href = url.href;
+});"""
+
+
 @app.route("/view/<filename>")
 def view_report(filename):
     """Serve a report with comment widget.
@@ -781,7 +801,8 @@ def view_report(filename):
 </head>
 <body>
 <iframe class="report-frame" sandbox="allow-scripts allow-modals" src="{_html.escape(src)}"></iframe>
-<script nonce="{nonce}">window.__FRAME_MODE__=true;</script>
+<script nonce="{nonce}">window.__FRAME_MODE__=true;
+{_PARENT_LINKS}</script>
 {widget}{script_vars}</body>
 </html>"""
     return _strict(Response(page, mimetype="text/html"), nonce)
@@ -800,7 +821,7 @@ def raw_report(filename):
         html = store.revision_html(safe_name, rev)
         if html is None:
             abort(404)
-    html = _before_body_end(html, _report_vars(safe_name))
+    html = _before_body_end(html, _report_vars(safe_name) + _FRAME_LINKS)
     resp = Response(html, mimetype="text/html")
     resp.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-modals"
     return resp

@@ -5,6 +5,7 @@
 - The comment count on the dashboard is a link that opens the report with its comments.
 - The sidebar opens by itself on wide screens when the agent has asked something.
 - Agents can set `status` when they add a comment; `SKILL.md` explains how agents comment themselves.
+- Fixed: a link such as "← Reports" inside a quiz or other scripted report opened the next page inside the sandbox, where comments could not load.
 - Fixed: fonts for formulas were missing.
 
 ## 1.8.1
