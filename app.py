@@ -21,7 +21,7 @@ import html as _html
 
 from rv_store import KINDS, STATUSES, Store, TooManyWaiting, atomic_write, diff_lines, read_json
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 
 
 def _script_safe(value):
@@ -223,6 +223,7 @@ CORS(app, resources={
     r"/api/(?!quiz/result$).*": {"origins": _LOCAL_ORIGINS},
 })
 
+FRAME_ANCESTORS = re.sub(r"[;,\s]+", " ", os.environ.get("REPORT_VIEWER_FRAME_ANCESTORS", "")).strip()
 TOKEN = os.environ.get("REPORT_VIEWER_TOKEN", "")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
@@ -248,14 +249,15 @@ ALLOWED_HOSTS = LOOPBACK | {urlsplit(BASE_URL).hostname} | {
 }
 
 
-_FILENAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html")
+_FILENAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,120}\.html")     # new reports
+_OLD_FILENAME = re.compile(r"[^./\\\x00-\x1f][^/\\\x00-\x1f]{0,200}\.html")  # before 0.1.5 any name was allowed
 
 
 @app.url_value_preprocessor
 def _check_filename(endpoint, values):
     """Only reports are addressable, never metadata or other files next to them."""
     if values and "filename" in values and endpoint not in ("static", "serve_lib", "view_quiz"):
-        if not _FILENAME.fullmatch(values["filename"]):
+        if not _OLD_FILENAME.fullmatch(values["filename"]):
             abort(404)
 
 
@@ -306,7 +308,11 @@ def _too_many(_):
 def _headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
-    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")  # no clickjacking
+    # Against clickjacking; other sites can be allowed for dashboards
+    csp = resp.headers.get("Content-Security-Policy")
+    resp.headers["Content-Security-Policy"] = (csp + "; " if csp else "") + f"frame-ancestors 'self' {FRAME_ANCESTORS}".strip()
+    if not FRAME_ANCESTORS:
+        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
     return resp
 
 # ---------------------------------------------------------------------------
@@ -385,7 +391,7 @@ def _role(data: dict, default: str) -> str:
 
 def _report_name(value) -> str:
     """The name if it is a valid report filename, else an empty string."""
-    return value.strip() if isinstance(value, str) and _FILENAME.fullmatch(value.strip()) else ""
+    return value.strip() if isinstance(value, str) and _OLD_FILENAME.fullmatch(value.strip()) else ""
 
 
 def _exists(filename: str) -> bool:
@@ -1130,7 +1136,7 @@ def api_publish():
 
     if existing_filename:
         filename = os.path.basename(str(existing_filename))
-        if not _FILENAME.fullmatch(filename):
+        if not _FILENAME.fullmatch(filename) and not _exists(_report_name(filename)):
             return jsonify({"error": "invalid filename (allowed: A-Z a-z 0-9 . _ - and .html)"}), 400
     else:
         slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')[:40] or "report"

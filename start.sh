@@ -22,28 +22,51 @@ URL="http://$CHECK_HOST:$PORT"
 LOG="$DATA_DIR/rv.log"
 healthy() { curl -s -m 2 "$URL/api/health" 2>/dev/null | grep -q '"status": *"ok"'; }
 
-if healthy; then
-  echo "Already running: $URL"
-  exit 0
-fi
-
 find_python() {
   for p in "$DATA_DIR/venv/Scripts/python.exe" "$DATA_DIR/venv/bin/python"; do
     if [ -f "$p" ]; then echo "$p"; return; fi
   done
 }
+
+# After an update the previous version may still be running: replace it.
+VERSION="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$DIR/app.py")"
+if healthy; then
+  RUNNING="$(curl -s -m 2 "$URL/api/health" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')"
+  if [ "$(printf '%s\n' "$VERSION" "$RUNNING" | sort -V | tail -n 1)" = "$RUNNING" ]; then
+    echo "Already running: $URL (version $RUNNING)"
+    exit 0
+  fi
+  echo "Replacing running version $RUNNING with $VERSION ..."
+  # Only processes started from this viewer's own venv
+  ps -eo pid=,args= 2>/dev/null | while read -r pid args; do
+    case "$args" in "$DATA_DIR/venv/"*app.py*) kill "$pid" 2>/dev/null || true ;; esac
+  done
+  for _ in $(seq 1 10); do healthy || break; sleep 1; done
+  if healthy; then
+    echo "Could not stop the old version on port $PORT. Stop it by hand, then run this script again." >&2
+    exit 1
+  fi
+fi
+
+install_packages() {
+  if command -v uv >/dev/null 2>&1; then
+    uv pip install --python "$PY" -r "$DIR/requirements.txt"
+  else
+    "$PY" -m pip install --quiet --disable-pip-version-check -r "$DIR/requirements.txt"
+  fi && cp "$DIR/requirements.txt" "$DATA_DIR/venv/requirements.txt"
+}
 PY="$(find_python)"
 if [ -z "$PY" ]; then
   echo "First run: creating venv in $DATA_DIR/venv ..."
-  if command -v uv >/dev/null 2>&1; then
-    uv venv "$DATA_DIR/venv"
-    PY="$(find_python)"
-    uv pip install --python "$PY" -r "$DIR/requirements.txt"
-  else
-    python3 -m venv "$DATA_DIR/venv"
-    PY="$(find_python)"
-    "$PY" -m pip install --quiet -r "$DIR/requirements.txt"
+  if { if command -v uv >/dev/null 2>&1; then uv venv "$DATA_DIR/venv"; else python3 -m venv "$DATA_DIR/venv"; fi; } \
+      && PY="$(find_python)" && install_packages; then :; else
+    rm -rf "$DATA_DIR/venv"   # a half-made venv would break the next start
+    echo "Could not set up Python. Install uv, or python3-venv (Debian/Ubuntu: apt install python3-venv), and check the network." >&2
+    exit 1
   fi
+elif ! cmp -s "$DIR/requirements.txt" "$DATA_DIR/venv/requirements.txt"; then
+  echo "Updating Python packages ..."
+  install_packages || echo "Package update failed (offline?); continuing with the installed versions." >&2
 fi
 
 nohup "$PY" "$DIR/app.py" >> "$LOG" 2>&1 &

@@ -17,7 +17,8 @@ Everything runs on `http://localhost:8765` (port: `REPORT_VIEWER_PORT`).
 bash <skill-dir>/start.sh
 ```
 
-Safe to call every time; it does nothing if the viewer already runs. The first run creates a Python venv in
+Run it before you use the viewer, also after an update of this skill: it does nothing if the current version already
+runs, and replaces an older one. Reports and comments are kept. The first run creates a Python venv in
 `~/.report_viewer` and installs `flask`, `flask-cors` and `markdown-it-py`. If it fails, do not continue: tell the
 user and point to `~/.report_viewer/rv.log`.
 
@@ -170,6 +171,7 @@ Put them in `~/.report_viewer/env`, then restart the viewer.
 | `REPORT_VIEWER_ALLOWED_HOSTS` | | further host names, comma-separated |
 | `REPORT_VIEWER_TOKEN` | generated in `~/.report_viewer/token` | required from other devices; open `/?token=<token>` once |
 | `REPORT_VIEWER_AUTH` | on | `off` disables the token |
+| `REPORT_VIEWER_FRAME_ANCESTORS` | | sites that may embed the viewer, e.g. `http://homeassistant.local:8123` |
 | `REPORT_VIEWER_ROOT` | skill directory | files allowed for `source_path` |
 | `REPORT_VIEWER_REVISIONS` | `20` | versions kept per report, at least `1` |
 

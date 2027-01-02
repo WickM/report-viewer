@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.3
+
+Makes updating from the ClawHub versions 0.1.x safe. See "Updating" in `README.md`.
+
+- `start.sh` replaces a running older version and updates the Python packages. Before, the old server kept running.
+- Reports with spaces or umlauts in the filename (possible before 0.1.5) work again; 1.8.2 had blocked them.
+- `REPORT_VIEWER_FRAME_ANCESTORS` allows other sites, such as a dashboard, to embed the viewer.
+- An upgrade test runs against the published old versions.
+
 ## 1.8.2
 
 - The comment count on the dashboard is a link that opens the report with its comments.

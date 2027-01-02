@@ -232,6 +232,18 @@ class ViewerTest(unittest.TestCase):
             self.assertIn(r.status_code, (400, 404), name)
         self.assertEqual(self.c.post("/api/reports/ghost.html/excalidraw", json=[]).status_code, 404)
 
+    def test_old_filenames_still_work(self):
+        name = "Mein Bericht für Q1.html"
+        (viewer.REPORTS_DIR / name).write_text("<p>old</p>")
+        self.assertEqual(self.c.get(f"/view/{name}").status_code, 200)
+        self.assertEqual(self.c.post("/api/comments", json={"filename": name, "text": "x"}).status_code, 201)
+        self.assertEqual(self.c.get("/api/feedback", query_string={"filename": name}).json["has_feedback"], True)
+        body = {"title": "x", "format": "md", "content": "new", "filename": name}
+        self.assertEqual(self.c.post("/api/publish", json=body).json["revision"], 2)
+        body["filename"] = "Neuer Bericht.html"
+        self.assertEqual(self.c.post("/api/publish", json=body).status_code, 400)
+        self.assertEqual(self.c.delete(f"/api/reports/{name}").status_code, 200)
+
     def test_active_html_is_sandboxed(self):
         for html in ("<script>1</script>", "<svg/onload=alert(1)>", "<iframe srcdoc='x'></iframe>",
                      "<meta http-equiv=refresh content='0'>", "<a href='java&#115;cript:x'>x</a>",

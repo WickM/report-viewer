@@ -6,7 +6,7 @@
 set -u
 
 FILE="${1:-}"; CURSOR="${2:-0}"; MAX="${3:-3600}"
-if ! [[ "$FILE" =~ ^[A-Za-z0-9._-]+$ && "$CURSOR" =~ ^[0-9]+$ && "$MAX" =~ ^[0-9]+$ ]]; then
+if ! [[ -n "$FILE" && "$CURSOR" =~ ^[0-9]+$ && "$MAX" =~ ^[0-9]+$ ]]; then
   echo "usage: $0 <filename> [cursor] [max-seconds]" >&2; exit 1
 fi
 DATA_DIR="${REPORT_VIEWER_DATA_DIR:-$HOME/.report_viewer}"
@@ -18,14 +18,14 @@ while :; do
   LEFT=$((END - SECONDS))
   if [ "$LEFT" -le 0 ]; then echo "no feedback within ${MAX}s" >&2; exit 2; fi
   WAIT=$((LEFT < 50 ? LEFT : 50))
-  if OUT="$(curl -sS -f -m $((WAIT + 10)) \
-      "$URL/api/feedback?filename=$FILE&after=$CURSOR&wait=$WAIT")"; then
+  if OUT="$(curl -sS -f -m $((WAIT + 10)) -G "$URL/api/feedback" \
+      --data-urlencode "filename=$FILE" -d "after=$CURSOR" -d "wait=$WAIT")"; then
     FAILS=0
     # A quote inside comment text is escaped in JSON, so this only matches the field.
     if grep -Eq '"has_feedback": *true' <<< "$OUT"; then echo "$OUT"; exit 0; fi
   else
     FAILS=$((FAILS + 1))
-    if [ "$FAILS" -ge 3 ]; then echo "viewer error: $OUT" >&2; exit 1; fi
+    if [ "$FAILS" -ge 3 ]; then echo "viewer not reachable, report unknown, or an old version is running; run start.sh" >&2; exit 1; fi
     sleep 2
   fi
 done

@@ -11,6 +11,30 @@ bash start.sh
 
 Needs Python 3.9+ and bash. `SKILL.md` describes the workflow for agents, including settings and security.
 
+## Updating
+
+```bash
+clawhub update report-viewer   # or git pull
+bash start.sh                  # replaces the running version
+```
+
+Reports, comments and quiz results live in `~/.report_viewer` and `~/.local/share/report-viewer`, not in the skill folder. They are kept, and old comments are converted when they are read. All API calls from 0.1.x still work. Back up your own changes inside the skill folder first, for example to templates.
+
+What changes when you come from 0.1.x:
+
+| Change | What to do |
+|---|---|
+| Only reachable from this machine by default (since 0.1.1) | Set `REPORT_VIEWER_HOST=0.0.0.0` and `REPORT_VIEWER_BASE_URL` in `~/.report_viewer/env` |
+| Other devices need a token (since 0.1.5) | Open `/?token=<token>` once, or set `REPORT_VIEWER_AUTH=off` |
+| `source_path` only for calls from the same machine, inside `REPORT_VIEWER_ROOT` | Send `content`, or set `REPORT_VIEWER_ROOT` |
+| Other sites cannot embed the viewer | Set `REPORT_VIEWER_FRAME_ANCESTORS` |
+| HTML reports with scripts, and all reports published before 0.1.5, run in a sandbox | Comment on them as a whole. Publish Markdown, slides and drawings again to mark text |
+| Old Markdown reports have no stored source | Publish them again to edit them in the browser |
+| Comments are sent as a batch | Click **Send**; drafts are only in your browser |
+| Interface in English | – |
+
+To go back, install the old version (`clawhub install report-viewer --version 0.1.5 --force`) and restart the viewer. It can still read the data, but ignores versions, threads and statuses.
+
 ## What the viewer can do
 
 ### 1. Publish reports
